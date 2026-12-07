@@ -18,7 +18,7 @@
     "@ai-sdk/replicate": "^3.0.76",
     "@ai-sdk/xai": "^5.0.39",
     "ai": "^7.0.143",
-    "llm-connect": "^3.0.5",
-    "llm-models": "^1.16.0"
+    "llm-connect": "^3.0.7",
+    "llm-models": "^1.16.5"
   }
 }

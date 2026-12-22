@@ -6,7 +6,7 @@ description = "ML workers for manga-anim (analysis, OCR, voices, animation)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy",
-    "pillow",
+    "pillow>=13",
     "opencv-python-headless",
     "torch",
     "transformers>=4.40,<4.50",
@@ -39,3 +39,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.metadata]
 allow-direct-references = true
+
+# mlx-vlm lists gradio for its demo page (chat_ui.py) only, which nothing here starts.
+# It holds Pillow below 13 and brings in orjson, which has an unfixed critical advisory.
+[tool.uv]
+exclude-dependencies = ["gradio"]

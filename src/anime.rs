@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::animate::{self, Settings};
 use crate::backend::{Backend, Review};
 use crate::characters;
+use crate::home::write_atomic;
 use crate::project::Project;
 use crate::render::{self, Format, RenderOptions, Style, crop_panel};
 use crate::story::{self, DrawItem};
@@ -128,7 +129,7 @@ fn read_bible(project: &Project) -> Result<Bible> {
 }
 
 fn save_bible(project: &Project, bible: &Bible) -> Result<()> {
-    fs::write(project.path("anime.toml"), toml::to_string_pretty(bible)?)?;
+    write_atomic(&project.path("anime.toml"), toml::to_string_pretty(bible)?)?;
     Ok(())
 }
 

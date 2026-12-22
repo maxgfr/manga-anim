@@ -5,6 +5,7 @@
 //! `share/manga-anim/{workers,skills}`), the code stays in the prefix and everything else goes
 //! into a single data folder. Either way, deleting these folders removes everything.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -87,6 +88,17 @@ pub fn caption_font() -> PathBuf {
     PathBuf::from("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
 }
 
+/// Writes a file in full beside its destination, then swaps it in: a write that fails (a full
+/// disk) or is interrupted leaves the previous version as it was.
+pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    // A symbolic link stays one: the file behind it is what gets replaced.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let tmp = path.with_file_name(format!(".{}.tmp", path.file_name().unwrap_or_default().to_string_lossy()));
+    fs::write(&tmp, contents).and_then(|()| fs::rename(&tmp, &path)).inspect_err(|_| {
+        fs::remove_file(&tmp).ok();
+    })
+}
+
 /// Readable folder identifier: lowercase letters, digits and hyphens.
 pub fn slugify(s: &str) -> String {
     let mut out = String::new();
@@ -142,6 +154,17 @@ mod tests {
     fn slug() {
         assert_eq!(slugify("Vinland Saga — Volume 12!"), "vinland-saga-volume-12");
         assert_eq!(slugify("進撃の巨人"), "進撃の巨人");
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.json");
+        write_atomic(&path, "old").unwrap();
+        // The new version has nowhere to go: a folder is in its way.
+        fs::create_dir(dir.path().join(".a.json.tmp")).unwrap();
+        assert!(write_atomic(&path, "new").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
     }
 
     #[test]

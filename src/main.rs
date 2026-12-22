@@ -632,6 +632,7 @@ fn dispatch() -> Result<()> {
                         let animated = tl.shots.iter().filter(|s| s.mode == Mode::Animate && !s.skip).count();
                         println!("timeline: {} shots, {:.0}s, {animated} animated", tl.shots.len(), tl.total());
                     }
+                    Err(e) if p.path("timeline.json").exists() => println!("timeline: {e:#}"),
                     Err(_) => println!("timeline: missing"),
                 }
             }

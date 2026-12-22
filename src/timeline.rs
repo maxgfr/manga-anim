@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{BBox, PageAnalysis, TextBox, area};
+use crate::home::write_atomic;
 use crate::project::{Direction, Project, stem};
 use crate::voice::{AudioIndex, Cast};
 
@@ -108,7 +109,7 @@ impl Timeline {
     }
 
     pub fn save(&self, project: &Project) -> Result<()> {
-        fs::write(project.path("timeline.json"), serde_json::to_string_pretty(self)?)?;
+        write_atomic(&project.path("timeline.json"), serde_json::to_string_pretty(self)?)?;
         Ok(())
     }
 
@@ -246,7 +247,11 @@ pub fn run(project: &Project, opts: &Options, reset: bool) -> Result<Timeline> {
         .collect::<Result<Vec<_>>>()?;
     // Clips stay on disk for when voices are turned back on, but `enabled = false` means no voices.
     let audio = if Cast::load(project)?.enabled { AudioIndex::load(project) } else { AudioIndex::default() };
-    let previous = if reset { None } else { Timeline::load(project).ok() };
+    let previous = if reset || !project.path("timeline.json").exists() {
+        None
+    } else {
+        Some(Timeline::load(project).context("the existing timeline cannot be read, so its manual adjustments cannot be kept: fix the file, or pass --reset to discard them")?)
+    };
     let timeline = build(project, &analyses, &audio, opts, previous.as_ref());
     timeline.save(project)?;
     Ok(timeline)

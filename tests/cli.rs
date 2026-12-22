@@ -376,11 +376,24 @@ fn anime_style_is_not_a_render_option() {
 }
 
 #[test]
-fn disabled_voices_leave_the_timeline_silent() {
+fn an_unreadable_timeline_is_kept() {
+    let env = analyzed_project();
+    env.ok(&["timeline", "p"]);
+    let path = env.project("p/timeline.json");
+    let edited = fs::read_to_string(&path).unwrap().replace(r#""skip": false"#, r#""skip": true,"#);
+    fs::write(&path, &edited).unwrap();
+    let err = env.fails(&["timeline", "p"]);
+    assert!(err.contains("--reset") && err.contains("line "), "{err}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+    env.ok(&["timeline", "p", "--reset"]);
+    assert!(fs::read_to_string(&path).unwrap().contains(r#""skip": false"#));
+}
+
+/// Project `p` with two analyzed pages of one line each.
+fn analyzed_project() -> Env {
     let env = Env::new();
     env.with_project("p");
     fs::create_dir_all(env.project("p/analysis")).unwrap();
-    fs::create_dir_all(env.project("p/audio")).unwrap();
     for page in ["0001", "0002"] {
         let analysis = format!(
             r#"{{"page":"{page}.png","width":16,"height":24,"panels":[{{"bbox":[0,0,16,24]}}],
@@ -388,6 +401,13 @@ fn disabled_voices_leave_the_timeline_silent() {
         );
         fs::write(env.project(&format!("p/analysis/{page}.json")), analysis).unwrap();
     }
+    env
+}
+
+#[test]
+fn disabled_voices_leave_the_timeline_silent() {
+    let env = analyzed_project();
+    fs::create_dir_all(env.project("p/audio")).unwrap();
     fs::write(env.project("p/audio/index.json"), r#"{"clips":{"0001_t0":["h",2.0]}}"#).unwrap();
     env.ok(&["timeline", "p"]);
     assert!(fs::read_to_string(env.project("p/timeline.json")).unwrap().contains("audio/0001_t0.wav"), "voice used while enabled");

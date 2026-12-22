@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::analysis::PageAnalysis;
 use crate::backend::Backend;
 use crate::connect;
+use crate::home::write_atomic;
 use crate::project::Project;
 use crate::worker;
 
@@ -288,7 +289,7 @@ pub fn run(project: &Project, force: bool, backend: &Backend) -> Result<()> {
                     }
                 }
                 fs::create_dir_all(project.path("audio"))?;
-                fs::write(project.path("audio/index.json"), serde_json::to_string_pretty(&index)?)?;
+                write_atomic(&project.path("audio/index.json"), serde_json::to_string_pretty(&index)?)?;
             }
             return Err(e);
         }
@@ -299,7 +300,7 @@ pub fn run(project: &Project, force: bool, backend: &Backend) -> Result<()> {
         }
     }
     fs::create_dir_all(project.path("audio"))?;
-    fs::write(project.path("audio/index.json"), serde_json::to_string_pretty(&index)?)?;
+    write_atomic(&project.path("audio/index.json"), serde_json::to_string_pretty(&index)?)?;
     Ok(())
 }
 

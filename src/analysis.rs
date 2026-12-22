@@ -7,6 +7,8 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::home::write_atomic;
+
 pub type BBox = [f64; 4];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,7 +64,7 @@ impl PageAnalysis {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        fs::write(path, serde_json::to_string_pretty(self)?)?;
+        write_atomic(path, serde_json::to_string_pretty(self)?)?;
         Ok(())
     }
 }

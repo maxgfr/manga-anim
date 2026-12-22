@@ -166,6 +166,33 @@ class ChatReview(unittest.TestCase):
             page = json.loads(json.dumps(PAGE))
             self.assertEqual(reviewer.review(str(self.image), page), page)
 
+    def test_a_provider_failure_leaves_the_page_to_redo(self) -> None:
+        failures = [
+            reply("", finish="error"),
+            reply('{"texts": []}', finish="error"),
+            reply("", finish=None),
+            as_json({"choices": [{"finish_reason": "stop", "error": {"message": "upstream is down"}, "message": {"content": ""}}]}),
+        ]
+        out = self.image.with_name("0001.json")
+        job = {"image": str(self.image), "out": str(out), "prefix": "p"}
+        for failure in failures:
+            self.reviewer({("POST", "/chat/completions"): [failure, reply(json.dumps(GOOD))]})
+            local = mock.patch.object(analyze, "analyze_vision", lambda pages, *_: Path(pages[0]["out"]).write_text(json.dumps(PAGE)))
+            run = lambda: analyze.analyze_api([job], [], "en", True, None, {"provider": "openrouter", "model": "acme/vision"})  # noqa: E731
+            with local:
+                with self.assertRaises(SystemExit) as stopped:
+                    run()
+                self.assertEqual(stopped.exception.code, openrouter.EXIT_REPORTED)
+                self.assertFalse(out.exists(), "the page counts as analyzed")
+                run()
+            self.assertEqual(json.loads(out.read_text())["detector"], "api")
+            out.unlink()
+
+    def test_an_empty_answer_keeps_ocr(self) -> None:
+        reviewer, _ = self.reviewer({("POST", "/chat/completions"): reply(" ")})
+        page = json.loads(json.dumps(PAGE))
+        self.assertEqual(reviewer.review(str(self.image), page), page)
+
     def test_no_choices_is_a_clear_error(self) -> None:
         reviewer, _ = self.reviewer({("POST", "/chat/completions"): as_json({"choices": []})})
         with self.assertRaises(openrouter.Error):

@@ -11,8 +11,8 @@ import json
 import sys
 from pathlib import Path
 
-from .openrouter import Error, reported
-from .review import ChatReviewer, encode_page, message_text
+from .openrouter import reported
+from .review import ChatReviewer, encode_page
 
 MAX_CHARS = 400
 
@@ -74,10 +74,8 @@ def direct_one(chat: ChatReviewer, item: dict, lang: str, characters: list[str])
             ]},
         ],
     })
-    choices = reply.get("choices") or []
-    if not choices:
-        raise Error(f"{chat.label} returned no answer")
-    return parse_direction(message_text((choices[0].get("message") or {}).get("content")))
+    text, _ = chat.answer(reply)
+    return parse_direction(text or "")
 
 
 def save(path: Path, directions: dict[str, dict]) -> None:

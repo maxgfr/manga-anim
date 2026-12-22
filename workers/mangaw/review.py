@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from .openrouter import Client, Error
+from .openrouter import Client, Error, failure_message
 
 MODEL = "claude-opus-5-5"
 MAX_EDGE = 1568
@@ -185,7 +185,8 @@ CHAT_PROVIDERS = {
 
 # Models without structured output support: said in the error that rejects `response_format`.
 NO_STRUCTURED_OUTPUT = re.compile(r"response_format|json_schema|structured|no endpoints found", re.IGNORECASE)
-KEPT_OCR_FINISH = {"length", "content_filter"}
+# The model answered, but not usefully: asking again would bill the same answer.
+NO_ANSWER_FINISH = {"length", "content_filter"}
 
 JSON_ONLY = """
 
@@ -261,19 +262,31 @@ class ChatReviewer(Base):
                 ]},
             ],
         })
-        choices = reply.get("choices") or []
-        if not choices:
-            raise Error(f"{self.label} returned no answer")
+        text, reason = self.answer(reply)
         usage = reply.get("usage") or {}
         tokens = (int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
-        message = choices[0].get("message") or {}
-        finish = choices[0].get("finish_reason")
+        return Outcome(text, reason, *tokens)
+
+    def answer(self, reply: dict) -> tuple[str | None, str]:
+        """The text of a reply, or None and why the model gave none (refused, truncated...).
+
+        Raises an Error when the provider failed, which can come with a 200 status, so that the
+        item is left to redo instead of being taken for one the model had nothing to say about.
+        """
+        choice = next(iter(reply.get("choices") or []), None)
+        if not choice:
+            raise Error(f"{self.label} returned no answer")
+        message = choice.get("message") or {}
+        finish = choice.get("finish_reason")
         text = message_text(message.get("content"))
         if message.get("refusal"):
-            return Outcome(None, "refused", *tokens)
-        if finish in KEPT_OCR_FINISH or not text.strip():
-            return Outcome(None, str(finish or "empty reply"), *tokens)
-        return Outcome(text, "", *tokens)
+            return None, "refused"
+        if finish in NO_ANSWER_FINISH:
+            return None, finish
+        if finish == "error" or choice.get("error") or not (finish or text.strip()):
+            detail = self.client.one_line(failure_message(choice.get("error"))) or "no detail given"
+            raise Error(f"{self.label} failed to answer ({detail}): run the same command again, what is finished is kept")
+        return (text, "") if text.strip() else (None, "empty reply")
 
     def items(self, text: str, page: dict) -> list[dict]:
         try:

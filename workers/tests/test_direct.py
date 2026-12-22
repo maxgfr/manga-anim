@@ -95,6 +95,12 @@ class Direct(Case):
         self.assert_one_line_error(done, "no credits left")
         self.assertEqual(self.written(), {"a": direction("He turns.")})
 
+    def test_a_provider_failure_is_not_a_reply(self) -> None:
+        failed = as_json({"choices": [{"finish_reason": "error", "message": {"content": ""}}]})
+        server = self.mock({CHAT: [answer("He turns."), failed]})
+        self.assert_one_line_error(self.run_worker("direct", self.job("a", "b"), server), "failed to answer")
+        self.assertEqual(self.written(), {"a": direction("He turns.")})
+
     def test_missing_key(self) -> None:
         done = self.run_worker("direct", self.job("a"), key=None)
         self.assert_one_line_error(done, "OPENROUTER_API_KEY is not set")

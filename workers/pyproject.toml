@@ -9,7 +9,7 @@ dependencies = [
     "pillow>=13",
     "opencv-python-headless",
     "torch",
-    "transformers>=4.40,<4.50",
+    "transformers>=4.57,<5",
     "einops",
     "timm",
     "shapely",

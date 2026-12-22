@@ -142,11 +142,16 @@ def analyze_api(pages: list[dict], bank: list[dict], lang: str, rtl: bool, ocr: 
 # --- Magi v2 ----------------------------------------------------------------------------
 
 
+# The repository's own Python runs here (trust_remote_code): pinned, so that a later push to
+# it cannot run on this machine unread.
+MAGI_REVISION = "fbc890fec52977142e8ee00bfe26e9458b65517c"
+
+
 def load_magi():
     import torch
     from transformers import AutoModel
 
-    model = AutoModel.from_pretrained("ragavsachdeva/magiv2", trust_remote_code=True).eval()
+    model = AutoModel.from_pretrained("ragavsachdeva/magiv2", revision=MAGI_REVISION, trust_remote_code=True).eval()
     device = "mps" if torch.backends.mps.is_available() else "cpu"
     return model.to(device)
 

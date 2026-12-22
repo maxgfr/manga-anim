@@ -18,3 +18,22 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       # The E2E test (#[ignore]) needs the Python workers and models: not run here.
       - run: cargo test
+
+  workers:
+    # No model: `npm ci` as `--backend connect` runs it, and the tests against mock servers.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts && npm test
+        working-directory: workers/connect
+      - run: brew install uv
+      - run: uv lock --check --project workers && uv lock --check --project workers/draw
+      - name: Worker tests, with the locked versions
+        run: |
+          uv export --frozen --no-emit-project --no-hashes --project workers -o "$RUNNER_TEMP/locked.txt" >/dev/null
+          uv venv --python 3.12 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv" -c "$RUNNER_TEMP/locked.txt" pillow numpy pulp
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s workers/tests

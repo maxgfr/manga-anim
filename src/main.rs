@@ -582,22 +582,7 @@ fn dispatch() -> Result<()> {
                 if best.is_empty() {
                     bail!("no chapter \"{chapters}\" in \"{lang}\" for this series");
                 }
-                let mut fetched = 0;
-                for c in best.values() {
-                    let n = c.chapter.unwrap();
-                    let dest = library::title_dir(&title).join(library::chapter_dir_name(n));
-                    if dest.exists() {
-                        std::fs::remove_dir_all(&dest)?;
-                    }
-                    match src.fetch(c, &dest) {
-                        Ok(pages) => {
-                            fetched += 1;
-                            println!("ch {}: {pages} pages ({})", library::chapter_dir_name(n), c.group);
-                        }
-                        Err(e) => eprintln!("ch {} skipped: {e:#}", library::chapter_dir_name(n)),
-                    }
-                }
-                println!("{fetched}/{} chapters in {}", best.len(), library::title_dir(&title).display());
+                sources::download(src.as_ref(), &library::title_dir(&title), &best.values().collect::<Vec<_>>())?;
             }
         },
         Cmd::Import { path, title, chapter } => {

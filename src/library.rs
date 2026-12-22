@@ -83,8 +83,9 @@ pub fn list_titles() -> Result<Vec<(String, usize)>> {
     let mut out = Vec::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if path.is_dir() {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        // `.tmp-123`: what an interrupted import left behind.
+        if path.is_dir() && !name.starts_with('.') {
             let n = chapters(&name).map(|c| c.len()).unwrap_or(0);
             out.push((name, n));
         }
@@ -104,7 +105,8 @@ pub fn default_title(path: &Path) -> String {
 /// Imports a file or folder. Returns the chapters created.
 ///
 /// A folder of images is one chapter; a folder containing archives or
-/// subfolders is a series, with each entry becoming a chapter.
+/// subfolders is a series, with each entry becoming a chapter. Nothing is written
+/// before every chapter number is known to be used once.
 pub fn import(src: &Path, title: &str, chapter: Option<f64>) -> Result<Vec<(f64, usize)>> {
     ensure!(!slugify(title).is_empty(), "\"{title}\" has no letter or digit to name a library folder: pass another --title");
     let canonical = src.canonicalize().with_context(|| format!("not found: {}", src.display()))?;
@@ -116,28 +118,31 @@ pub fn import(src: &Path, title: &str, chapter: Option<f64>) -> Result<Vec<(f64,
             bail!("--chapter applies to a single chapter: {} is a series, its chapter numbers come from the entry names", src.display());
         }
     }
-    import_entry(src, title, chapter)
+    let found = find_chapters(src, chapter)?;
+    for (i, (n, path)) in found.iter().enumerate() {
+        // The second one would silently replace the first.
+        if let Some((_, first)) = found[..i].iter().find(|(m, _)| m == n) {
+            bail!("several entries are chapter {}: \"{}\" and \"{}\". Rename them or import them one by one with --chapter", chapter_dir_name(*n), first.display(), path.display());
+        }
+    }
+    found.into_iter().map(|(n, path)| Ok((n, import_chapter(&path, title, n)?))).collect()
 }
 
-fn import_entry(src: &Path, title: &str, chapter: Option<f64>) -> Result<Vec<(f64, usize)>> {
+/// The chapters of a file or folder: their numbers, and the archive or folder of images of each.
+fn find_chapters(src: &Path, chapter: Option<f64>) -> Result<Vec<(f64, PathBuf)>> {
     if src.is_dir() {
         let mut entries: Vec<PathBuf> = fs::read_dir(src)?.filter_map(|e| e.ok().map(|e| e.path())).collect();
         entries.sort_by_key(|p| natural_key(&p.file_name().unwrap().to_string_lossy()));
         if entries.iter().any(|p| is_image(p)) {
             let n = chapter.or_else(|| src.file_name().and_then(|f| guess_chapter(&f.to_string_lossy()))).unwrap_or(1.0);
-            let images: Vec<PathBuf> = entries.into_iter().filter(|p| is_image(p)).collect();
-            return Ok(vec![(n, store_files(title, n, &images)?)]);
+            return Ok(vec![(n, src.to_path_buf())]);
         }
         let mut out = Vec::new();
-        let mut seen = Vec::new();
         for (i, entry) in entries.iter().filter(|p| !is_junk(p) && (p.is_dir() || is_archive(p))).enumerate() {
             // A folder has no extension to drop: `Chapter 1.5` is chapter 1.5, not 1.
             let name = if entry.is_dir() { entry.file_name() } else { entry.file_stem() }.unwrap().to_string_lossy();
             let n = guess_chapter(&name).unwrap_or((i + 1) as f64);
-            // The second one would silently replace the first.
-            ensure!(!seen.contains(&n), "several entries are chapter {}, the last being \"{name}\": rename them or import them one by one with --chapter", chapter_dir_name(n));
-            seen.push(n);
-            out.extend(import_entry(entry, title, Some(n))?);
+            out.extend(find_chapters(entry, Some(n))?);
         }
         if out.is_empty() {
             bail!("no images or archives in {}", src.display());
@@ -146,15 +151,21 @@ fn import_entry(src: &Path, title: &str, chapter: Option<f64>) -> Result<Vec<(f6
     }
 
     let n = chapter.or_else(|| guess_chapter(&src.file_stem().unwrap().to_string_lossy())).unwrap_or(1.0);
+    Ok(vec![(n, src.to_path_buf())])
+}
+
+fn import_chapter(src: &Path, title: &str, n: f64) -> Result<usize> {
+    if src.is_dir() {
+        return store_files(title, n, &chapter_pages(src)?);
+    }
     let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let count = match ext.as_str() {
-        "cbz" | "zip" | "epub" => import_zip(src, title, n)?,
-        "pdf" => import_pdf(src, title, n)?,
-        "cbr" | "rar" | "cb7" | "7z" => import_with_unarchiver(src, title, n)?,
-        _ if is_image(src) => store_files(title, n, &[src.to_path_buf()])?,
+    match ext.as_str() {
+        "cbz" | "zip" | "epub" => import_zip(src, title, n),
+        "pdf" => replace_chapter(&chapter_dir(title, n), |dir| render_pdf(src, dir)),
+        "cbr" | "rar" | "cb7" | "7z" => import_with_unarchiver(src, title, n),
+        _ if is_image(src) => store_files(title, n, &[src.to_path_buf()]),
         _ => bail!("unsupported format: {} (expected: cbz, zip, epub, pdf, cbr, or a folder of images)", src.display()),
-    };
-    Ok(vec![(n, count)])
+    }
 }
 
 /// Hidden entries and macOS resource forks are never chapters.
@@ -169,22 +180,56 @@ fn is_archive(p: &Path) -> bool {
     )
 }
 
-fn fresh_chapter_dir(title: &str, n: f64) -> Result<PathBuf> {
-    let dir = title_dir(title).join(chapter_dir_name(n));
-    if dir.exists() {
-        fs::remove_dir_all(&dir)?;
+fn chapter_dir(title: &str, n: f64) -> PathBuf {
+    title_dir(title).join(chapter_dir_name(n))
+}
+
+/// Whether every page of a chapter folder is an image that can be read to its end.
+pub fn check_pages(dir: &Path) -> Result<()> {
+    for page in chapter_pages(dir)? {
+        let name = page.file_name().unwrap().to_string_lossy();
+        image::ImageReader::open(&page)?.with_guessed_format()?.decode().with_context(|| format!("page {name} is not a readable image"))?;
     }
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+    Ok(())
+}
+
+/// Fills a new version of the chapter folder `dest` aside, then swaps it in. A chapter that is
+/// already there is only replaced by a complete one whose pages all open.
+pub fn replace_chapter(dest: &Path, fill: impl FnOnce(&Path) -> Result<usize>) -> Result<usize> {
+    let title = dest.parent().context("a chapter folder has a title folder")?;
+    let name = dest.file_name().unwrap_or_default().to_string_lossy();
+    let aside = |state: &str| title.join(format!(".{name}.{state}-{}", std::process::id()));
+    let (new, old) = (aside("new"), aside("old"));
+    let swap = || -> Result<usize> {
+        fs::create_dir_all(&new)?;
+        let count = fill(&new)?;
+        ensure!(count > 0, "no pages for chapter {name}");
+        if dest.exists() {
+            check_pages(&new).with_context(|| format!("the chapter {name} already in the library was kept"))?;
+            fs::rename(dest, &old)?;
+        }
+        if let Err(e) = fs::rename(&new, dest) {
+            fs::rename(&old, dest).ok();
+            return Err(e.into());
+        }
+        fs::remove_dir_all(&old).ok();
+        Ok(count)
+    };
+    swap().inspect_err(|_| {
+        fs::remove_dir_all(&new).ok();
+        // Only goes if this chapter was to be its first: a title folder with chapters is not empty.
+        fs::remove_dir(title).ok();
+    })
 }
 
 fn store_files(title: &str, n: f64, images: &[PathBuf]) -> Result<usize> {
-    let dir = fresh_chapter_dir(title, n)?;
-    for (i, img) in images.iter().enumerate() {
-        let ext = img.extension().unwrap().to_string_lossy().to_ascii_lowercase();
-        fs::copy(img, dir.join(format!("{:03}.{ext}", i + 1)))?;
-    }
-    Ok(images.len())
+    replace_chapter(&chapter_dir(title, n), |dir| {
+        for (i, img) in images.iter().enumerate() {
+            let ext = img.extension().unwrap().to_string_lossy().to_ascii_lowercase();
+            fs::copy(img, dir.join(format!("{:03}.{ext}", i + 1)))?;
+        }
+        Ok(images.len())
+    })
 }
 
 /// Pages of an EPUB in reading order: OPF spine → img tags in the XHTML files.
@@ -258,25 +303,15 @@ fn import_zip(src: &Path, title: &str, n: f64) -> Result<usize> {
     if names.is_empty() {
         bail!("no images in {}", src.display());
     }
-    let dir = fresh_chapter_dir(title, n)?;
-    for (i, name) in names.iter().enumerate() {
-        let ext = Path::new(name).extension().unwrap().to_string_lossy().to_ascii_lowercase();
-        let mut buf = Vec::new();
-        archive.by_name(name)?.read_to_end(&mut buf)?;
-        fs::write(dir.join(format!("{:03}.{ext}", i + 1)), buf)?;
-    }
-    Ok(names.len())
-}
-
-fn import_pdf(src: &Path, title: &str, n: f64) -> Result<usize> {
-    // Rendered aside: a PDF that fails must not cost the chapter already in the library.
-    let tmp = tempdir_in_library()?;
-    let count = render_pdf(src, &tmp).and_then(|count| {
-        fs::rename(&tmp, fresh_chapter_dir(title, n)?)?;
-        Ok(count)
-    });
-    fs::remove_dir_all(&tmp).ok();
-    count
+    replace_chapter(&chapter_dir(title, n), |dir| {
+        for (i, name) in names.iter().enumerate() {
+            let ext = Path::new(name).extension().unwrap().to_string_lossy().to_ascii_lowercase();
+            let mut buf = Vec::new();
+            archive.by_name(name)?.read_to_end(&mut buf).with_context(|| format!("{name} is damaged in {}", src.display()))?;
+            fs::write(dir.join(format!("{:03}.{ext}", i + 1)), buf)?;
+        }
+        Ok(names.len())
+    })
 }
 
 fn render_pdf(src: &Path, dir: &Path) -> Result<usize> {

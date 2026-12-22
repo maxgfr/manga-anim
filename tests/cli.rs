@@ -134,7 +134,41 @@ fn series_entries_with_the_same_chapter_are_refused() {
     let series = env.dir.path().join("series");
     let err = env.fails(&["import", series.to_str().unwrap(), "--title", "s"]);
     assert!(err.contains("several entries are chapter 1"), "{err}");
-    assert_eq!(names(&env.library("s/1")), ["001.png"], "the first entry was overwritten");
+    assert!(!env.library("s").exists(), "written before the conflict was seen");
+}
+
+#[test]
+fn nested_series_with_the_same_chapter_are_refused() {
+    let env = Env::new();
+    env.pages("series/Vol 1/Ch 1", 1);
+    env.pages("series/Vol 2/Ch 1", 2);
+    let series = env.dir.path().join("series");
+    let err = env.fails(&["import", series.to_str().unwrap(), "--title", "s"]);
+    assert!(err.contains("several entries are chapter 1") && err.contains("Vol 1/Ch 1") && err.contains("Vol 2/Ch 1"), "{err}");
+    assert!(!env.library("s").exists(), "written before the conflict was seen");
+    fs::rename(series.join("Vol 2/Ch 1"), series.join("Vol 2/Ch 2")).unwrap();
+    env.ok(&["import", series.to_str().unwrap(), "--title", "s"]);
+    assert_eq!(names(&env.library("s")), ["1", "2"]);
+    assert_eq!(names(&env.library("s/2")), ["001.png", "002.png"]);
+}
+
+#[test]
+fn a_chapter_is_only_replaced_by_one_that_opens() {
+    let env = Env::new();
+    let good = env.pages("good", 3);
+    env.ok(&["import", good.to_str().unwrap(), "--title", "t", "--chapter", "1"]);
+    let bad = env.pages("bad", 2);
+    // A page cut short: its header still reads well.
+    let page = fs::read(bad.join("1.png")).unwrap();
+    fs::write(bad.join("1.png"), &page[..page.len() - 30]).unwrap();
+    let err = env.fails(&["import", bad.to_str().unwrap(), "--title", "t", "--chapter", "1"]);
+    assert!(err.contains("was kept") && err.contains("002.png"), "{err}");
+    assert_eq!(names(&env.library("t")), ["1"]);
+    assert_eq!(names(&env.library("t/1")).len(), 3);
+    let better = env.pages("better", 1);
+    env.ok(&["import", better.to_str().unwrap(), "--title", "t", "--chapter", "1"]);
+    assert_eq!(names(&env.library("t")), ["1"]);
+    assert_eq!(names(&env.library("t/1")), ["001.png"]);
 }
 
 #[test]

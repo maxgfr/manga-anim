@@ -14,7 +14,7 @@ dependencies = [
     "timm",
     "shapely",
     "scipy",
-    "pulp",
+    "pulp>=3,<4",
     "matplotlib",
     "networkx",
     "tqdm",

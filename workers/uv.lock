@@ -267,18 +267,6 @@ wheels = [
 ]
 
 [[package]]
-name = "cpsat-logutils"
-version = "1.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/f8/42/2c2c14746ce87ff2932c8e086efbcc264e05664f29e36934f176c4c8ca19/cpsat_logutils-1.0.0.tar.gz", hash = "sha256:db8e0b5bf16fae203e08692088e9f8a248846e03934242367f7da5dab10322ee", size = 200951, upload-time = "2026-09-06T16:09:15.3Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/15/6e/2c65834041468bcabb956c5e4465ad240af7f312b2d8b54d7c9a51b26885/cpsat_logutils-1.0.0-py3-none-any.whl", hash = "sha256:02112cc460d30aeab3a591592bfa09cc5705fa3745d5d418a7339e8843c14e5d", size = 37338, upload-time = "2026-09-06T16:09:13.47Z" },
-]
-
-[[package]]
 name = "csvw"
 version = "4.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1002,7 +990,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "opencv-python-headless" },
     { name = "pillow", specifier = ">=13" },
-    { name = "pulp" },
+    { name = "pulp", specifier = ">=3,<4" },
     { name = "pyobjc-framework-quartz" },
     { name = "pyobjc-framework-vision" },
     { name = "scipy" },
@@ -1558,18 +1546,6 @@ wheels = [
 ]
 
 [[package]]
-name = "orloge"
-version = "1.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "cpsat-logutils" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e6/6a/5496be734109def41e692abd2ad2fd975d9d2633dbab6fecc889307f4908/orloge-1.0.0.tar.gz", hash = "sha256:6c0bf7d2867fe22e60ef6425d7e99599938c0b1611d513a0baf972fa91b71c88", size = 20976, upload-time = "2026-09-17T07:58:22.891Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/ac/b5/3861058b70d624330ac2c42f8555580cd8e5244a89a3033713cfd1ce6ce8/orloge-1.0.0-py3-none-any.whl", hash = "sha256:e58cc1e15c7939fb8dc0b6ea6839c3c35805d31bbd7d3721dfc88ddc77f4b8e3", size = 16695, upload-time = "2026-09-17T07:58:22.013Z" },
-]
-
-[[package]]
 name = "packaging"
 version = "26.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1694,27 +1670,11 @@ wheels = [
 
 [[package]]
 name = "pulp"
-version = "4.2.0"
+version = "3.3.2"
 source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "orloge" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/1e/4d/858dc58704c5340bd7ada7e149299b6ce8431e3a3609ba7f4c8457d1d2d7/pulp-4.2.0.tar.gz", hash = "sha256:78234ad948a144d8477808cf5a65b67caba9de840c0d36903ab699229acee302", size = 174673, upload-time = "2026-10-22T10:41:24.288Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/70/69be07a67621ad804d6cf347965eb4e0d7786a97330d99c31d735aaa6c5a/pulp-3.3.2.tar.gz", hash = "sha256:d0904700c207ac11e25e3b1213b70eae1d6fb25faa719d75f3f15054901258c0", size = 16305346, upload-time = "2026-05-25T09:41:26.207Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/e5/58b64a07e3eea06a0b3b7e5379f3f162b9d76837136242a8f1b9ba107d2d/pulp-4.2.0-cp312-cp312-macosx_10_12_x86_64.whl", hash = "sha256:efc0a10cfb2a79a4fffd9b018b6a43e2e017d3caed3b1531fe5c35e8951dc4e4", size = 683230, upload-time = "2026-10-22T10:40:14.507Z" },
-    { url = "https://files.pythonhosted.org/packages/17/7a/26a9811d1c8fe9a84ca2910bdfaad324467e8a298afc24fde6816cb918a2/pulp-4.2.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:d470d0df8ff1350f60a82769e538c04ef5abc6b3be6877db50008081ca4fe8a4", size = 671875, upload-time = "2026-10-22T10:40:16.009Z" },
-    { url = "https://files.pythonhosted.org/packages/ee/f4/234e22a178bf19318544fcd985a9ce022813cb3c9c4011f5dc102bbbef4d/pulp-4.2.0-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:9e0274ab5315d8cd48482bd67d3f607182c7728f55d877e52f693aecf4c722d3", size = 718940, upload-time = "2026-10-22T10:40:17.07Z" },
-    { url = "https://files.pythonhosted.org/packages/c9/d6/92fc8e18629c631cd3dddb82d99952328c53973c180465ace82fca1e10ed/pulp-4.2.0-cp312-cp312-manylinux_2_17_armv7l.manylinux2014_armv7l.whl", hash = "sha256:20cce672c3b9af51ba601d7d2d5d39320f1538f144ae273994686d29bca36ada", size = 727379, upload-time = "2026-10-22T10:40:18.271Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/91/b205033e149c98a5c2126de21638eb49c77168d373a26bd3b6d812613105/pulp-4.2.0-cp312-cp312-manylinux_2_17_ppc64le.manylinux2014_ppc64le.whl", hash = "sha256:6f5d680de353cf5763dd9beece3c58b7bde424a7311ab5aa0758d2cb3b05dbda", size = 837997, upload-time = "2026-10-22T10:40:19.539Z" },
-    { url = "https://files.pythonhosted.org/packages/87/25/ccfa15e023c35bf5b063f6f13f3d02842787fa5a8f89906956530ca5545d/pulp-4.2.0-cp312-cp312-manylinux_2_17_s390x.manylinux2014_s390x.whl", hash = "sha256:58e89d0cc5f8749ce7185544afbdbcdc912b5ae2aeda0a9c7acf5538bc63ce1e", size = 754655, upload-time = "2026-10-22T10:40:20.637Z" },
-    { url = "https://files.pythonhosted.org/packages/3e/f8/3e6a55ba3e9be4f6ae2c967fa157216f1e7c4cc12be01e809208a8744b3b/pulp-4.2.0-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:a2d19e1cd04a2f94d3758aa3f5a63ac633c9cb01fcb34cd981f8dd06c75e2942", size = 717001, upload-time = "2026-10-22T10:40:21.88Z" },
-    { url = "https://files.pythonhosted.org/packages/40/c4/4e12d985b71194703c10cdf899c454f2c3ac33c7c1e79a1554189d7c770b/pulp-4.2.0-cp312-cp312-manylinux_2_5_i686.manylinux1_i686.whl", hash = "sha256:aa9d0bd070ca65ac23524157b77db36288d2fb89a26797feb2fc831503cbffd5", size = 760588, upload-time = "2026-10-22T10:40:23.032Z" },
-    { url = "https://files.pythonhosted.org/packages/8c/6c/41cf836d651444a564b23cc3ebeeb51b580964cd909d1718987c6073a253/pulp-4.2.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:07896f6ebada01ac3db3051fb0076251703cb171fae13421361ef5913aa39137", size = 896955, upload-time = "2026-10-22T10:40:24.161Z" },
-    { url = "https://files.pythonhosted.org/packages/fc/35/dac3b4a4cd430b3182aca4d255b15df2ccf178f1a40d5e0ef609e55a767d/pulp-4.2.0-cp312-cp312-musllinux_1_2_armv7l.whl", hash = "sha256:616309ec3a187e96a0b03d50f496e1c3f440f596dd5bf78f5422347f39adb24c", size = 1001338, upload-time = "2026-10-22T10:40:25.235Z" },
-    { url = "https://files.pythonhosted.org/packages/24/c1/2508437613f0ee4e71ff0f1b9d458364625765d77e753d3b4c6b6faf78c1/pulp-4.2.0-cp312-cp312-musllinux_1_2_i686.whl", hash = "sha256:d0ac28c0099837dc61deb2e7aa5d4470fa37953458a2beaf27e80a2fed02e5d0", size = 966519, upload-time = "2026-10-22T10:40:26.373Z" },
-    { url = "https://files.pythonhosted.org/packages/40/79/79e1dfa1a5034b34648d1b4e1c8b370572ba724ed26889df4f9b94da76cf/pulp-4.2.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:437e271db8f7424b2de7721b731bc83479d2ac072256f43637999fa252dccf47", size = 930152, upload-time = "2026-10-22T10:40:27.561Z" },
-    { url = "https://files.pythonhosted.org/packages/43/22/a93133d1633b154d933663ef8f2fd8726c0c8d49fccad78e2530156a7f25/pulp-4.2.0-cp312-cp312-win_amd64.whl", hash = "sha256:8be78d2ec8c4f5ae454a178edad661732a9d06e2eb32a3ffd9b372f60b73808f", size = 570212, upload-time = "2026-10-22T10:40:28.916Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/42/8eafc24a1d5b9f34e85af5e01b260f8a4373c049afbd34680e7338cabc59/pulp-4.2.0-cp312-cp312-win_arm64.whl", hash = "sha256:6eb578a2a851483b16c135464fe71b3479d7541f1fd245b587c6817d75fbb601", size = 556032, upload-time = "2026-10-22T10:40:30.22Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/6e/d674f1dde91c71e2ac19e5e5cf1ee6d5845e3aefecd9c39ed9c4b0c9a696/pulp-3.3.2-py3-none-any.whl", hash = "sha256:631b166f72086971a9597f7a0233ababa99bb8d50a01cd543f7758be5a9f86c0", size = 16391742, upload-time = "2026-05-25T09:41:22.2Z" },
 ]
 
 [[package]]

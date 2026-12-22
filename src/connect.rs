@@ -139,6 +139,18 @@ mod tests {
         assert_eq!(fs::read_to_string(to.join("run.mjs")).unwrap(), "new");
     }
 
+    /// `npm ci` refuses a lockfile whose root entry differs from package.json.
+    #[test]
+    fn lockfile_matches_package_json() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("workers/connect");
+        let read = |name: &str| -> serde_json::Value {
+            serde_json::from_str(&fs::read_to_string(dir.join(name)).unwrap()).unwrap()
+        };
+        let (package, lock) = (read("package.json"), read("package-lock.json"));
+        assert!(package["dependencies"].is_object());
+        assert_eq!(lock["packages"][""]["dependencies"], package["dependencies"]);
+    }
+
     #[test]
     fn sync_is_a_no_op_in_the_repo() {
         sync_files(Path::new("/nonexistent"), Path::new("/nonexistent")).unwrap();

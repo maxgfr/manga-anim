@@ -63,12 +63,19 @@ LATIN_LANGS = {"fr", "en", "es", "de", "it", "pt", "vi"}
 
 # All-caps manga lettering often loses the apostrophe in OCR.
 EN_CONTRACTIONS = {
-    "DONT": "DON'T", "IVE": "I'VE", "IM": "I'M", "ILL": "I'LL", "CANT": "CAN'T", "DIDNT": "DIDN'T",
+    "DONT": "DON'T", "IVE": "I'VE", "IM": "I'M", "CANT": "CAN'T", "DIDNT": "DIDN'T",
     "ISNT": "ISN'T", "WASNT": "WASN'T", "COULDNT": "COULDN'T", "WOULDNT": "WOULDN'T",
     "SHOULDNT": "SHOULDN'T", "DOESNT": "DOESN'T", "ARENT": "AREN'T", "HAVENT": "HAVEN'T",
     "HASNT": "HASN'T", "THATS": "THAT'S", "WHATS": "WHAT'S", "YOURE": "YOU'RE", "THEYRE": "THEY'RE",
     "YOUVE": "YOU'VE", "WEVE": "WE'VE", "THEYVE": "THEY'VE", "YOULL": "YOU'LL", "WERENT": "WEREN'T",
 }
+
+
+# ILL is a word of its own ("HE IS ILL."): it is I'LL when it opens a clause and leads to a verb.
+EN_I_WILL = re.compile(
+    r"(^|[.!?,;:…\"-]\s*|\b(?:AND|BUT|THEN|NOW|TODAY|TOMORROW|MAYBE|THINK|GUESS)\s+)"
+    r"ILL(?=\s+(?!(?:AND|OR|BUT|WITH|FROM|AT|IN|AS)\b)[A-Z])"
+)
 
 
 def clean(text: str, lang: str) -> str:
@@ -79,6 +86,7 @@ def clean(text: str, lang: str) -> str:
         text = text.upper()
         if lang == "en":
             text = re.sub(r"\b[A-Z]+\b", lambda m: EN_CONTRACTIONS.get(m.group(0), m.group(0)), text)
+            text = EN_I_WILL.sub(r"\1I'LL", text)
     return text
 
 

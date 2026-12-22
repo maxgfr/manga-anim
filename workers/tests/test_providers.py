@@ -24,7 +24,7 @@ from PIL import Image
 WORKERS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(WORKERS))
 
-from mangaw import openrouter, review  # noqa: E402
+from mangaw import analyze, ocr, openrouter, review  # noqa: E402
 from test_openrouter import KEY, Case, Mock, as_json, error, media  # noqa: E402
 
 PAGE = {
@@ -77,6 +77,15 @@ class ParseItems(unittest.TestCase):
     def test_content_parts_are_joined(self) -> None:
         self.assertEqual(review.message_text([{"type": "text", "text": "ab"}, {"type": "text", "text": "c"}]), "abc")
         self.assertEqual(review.message_text(None), "")
+
+
+class Clean(unittest.TestCase):
+    def test_ill_is_only_a_contraction_before_a_verb(self) -> None:
+        for text in ["HE IS ILL.", "SHE FELL ILL AND DIED.", "THE ILL MAN SLEEPS.", "ILL-FATED!", "OLD, ILL AND TIRED.", "ILL..."]:
+            self.assertEqual(ocr.clean(text, "en"), text)
+        self.assertEqual(ocr.clean("ILL KILL YOU!", "en"), "I'LL KILL YOU!")
+        self.assertEqual(ocr.clean("RUN AND ILL KILL YOU!", "en"), "RUN AND I'LL KILL YOU!")
+        self.assertEqual(ocr.clean("WAIT... ILL GO. IM READY, ILL FIGHT.", "en"), "WAIT... I'LL GO. I'M READY, I'LL FIGHT.")
 
 
 class ChatReview(unittest.TestCase):

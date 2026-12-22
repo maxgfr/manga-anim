@@ -4,6 +4,8 @@ Local: one subprocess per clip, so memory (16 GB shared) is released between cli
 Job: {"model_dir": "...", "items": [{"id", "image", "prompt", "width", "height", "frames", "steps", "seed", "out"}]}
 OpenRouter: {"backend": "openrouter", "model", "poll_interval_s", "poll_timeout_s", "items": [same]}
 llm-connect: same, with "backend": "connect", "provider" and "script".
+Either one with "check": "<path>" generates nothing: it refuses a model that cannot make these clips
+and writes what they would be billed, {"seconds", "usd"}, each null when the model does not say.
 """
 
 from __future__ import annotations
@@ -60,8 +62,7 @@ def video_request(model: str, item: dict, caps: dict) -> dict:
         "frame_images": [{"type": "image_url", "image_url": {"url": data_url(item["image"])}, "frame_type": "first_frame"}],
     }
     optional = {
-        # 4n+1 frames: the extra frame must not bill one more second (73 frames is a 3 s clip).
-        "duration": pick_duration((item["frames"] - 1) / FPS, caps.get("supported_durations")),
+        "duration": pick_duration(clip_seconds(item), caps.get("supported_durations")),
         "aspect_ratio": pick_ratio(item["width"], item["height"], caps.get("supported_aspect_ratios")),
         "resolution": pick_resolution(min(item["width"], item["height"]), caps.get("supported_resolutions")),
     }
@@ -71,6 +72,30 @@ def video_request(model: str, item: dict, caps: dict) -> dict:
     if caps.get("seed"):
         body["seed"] = item["seed"]
     return body
+
+
+def clip_seconds(item: dict) -> float:
+    # 4n+1 frames: the extra frame must not bill one more second (73 frames is a 3 s clip).
+    return (item["frames"] - 1) / FPS
+
+
+def second_price(caps: dict, item: dict) -> float | None:
+    """The listed price of one second at the resolution and with the sound that will be asked for."""
+    skus = caps.get("pricing_skus") or {}
+    sound = "with" if item.get("audio") else "without"
+    resolution = pick_resolution(min(item["width"], item["height"]), caps.get("supported_resolutions"))
+    names = [f"duration_seconds_{sound}_audio", "duration_seconds"]
+    for name in [f"{n}_{resolution}".lower() for n in names] + names:
+        if name in skus:
+            return float(skus[name])
+    return None
+
+
+def write_bill(path: str, clips: list[tuple[float | None, float | None]]) -> None:
+    """`clips` holds the (seconds, price of a second) of each clip."""
+    seconds = None if any(s is None for s, _ in clips) else sum(s for s, _ in clips)
+    usd = None if seconds is None or any(p is None for _, p in clips) else sum(s * p for s, p in clips)
+    Path(path).write_text(json.dumps({"seconds": seconds, "usd": usd}))
 
 
 def wait_for_video(client, job_id: str, interval: float, timeout: float) -> None:
@@ -132,6 +157,9 @@ def run_openrouter(job: dict) -> None:
             raise Error(f"{job['model']} cannot start from an image: pick an image-to-video model, or render with --no-animate")
         if caps.get("generate_audio") is False and any(i.get("audio") for i in items):
             raise Error(f"{job['model']} cannot generate sound: pick a model whose generate_audio is true, or use --no-sfx")
+        if job.get("check"):
+            write_bill(job["check"], [(pick_duration(clip_seconds(i), caps.get("supported_durations")), second_price(caps, i)) for i in items])
+            return
         for n, item in enumerate(items, 1):
             out = Path(item["out"])
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +184,9 @@ def run_connect(job: dict) -> None:
 
     items = job["items"]
     with reported():
+        if job.get("check"):
+            generate(job, "video", {}, Path(job["check"]), check=items)
+            return
         for n, item in enumerate(items, 1):
             out = Path(item["out"])
             out.parent.mkdir(parents=True, exist_ok=True)

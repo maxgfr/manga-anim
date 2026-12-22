@@ -261,6 +261,30 @@ class Video(Case):
         self.assert_one_line_error(self.run_worker("animate", job, server), "cannot generate sound", "--no-sfx")
         self.assertEqual(server.count("POST", "/videos"), 0)
 
+    def bill(self, caps: dict, **item) -> tuple[subprocess.CompletedProcess, dict | None]:
+        """What two 3 s clips would be billed, asked without generating anything."""
+        out = self.dir / "bill.json"
+        clip = {"frames": 73, "width": 1280, "height": 704, "audio": True, **item}
+        job = {"backend": "openrouter", "model": "acme/video", "check": str(out), "items": [{"id": "a", **clip}, {"id": "b", **clip}]}
+        server = self.mock(self.routes(caps=caps))
+        done = self.run_worker("animate", job, server)
+        self.assertEqual(server.count("POST", "/videos"), 0)
+        return done, json.loads(out.read_text()) if out.exists() else None
+
+    def test_the_bill_counts_the_lengths_the_model_makes(self) -> None:
+        caps = {**CAPS, "supported_durations": [5, 10], "supported_resolutions": ["720p", "4K"],
+                "pricing_skus": {"duration_seconds_with_audio": "0.40", "duration_seconds_with_audio_4k": "0.60", "duration_seconds_without_audio": "0.20"}}
+        self.assertEqual(self.bill(caps)[1], {"seconds": 10, "usd": 4.0})
+        self.assertEqual(self.bill(caps, audio=False)[1], {"seconds": 10, "usd": 2.0})
+        self.assertEqual(self.bill(caps, height=2160, width=3840)[1], {"seconds": 10, "usd": 6.0})
+        self.assertEqual(self.bill({**caps, "pricing_skus": None})[1], {"seconds": 10, "usd": None})
+        self.assertEqual(self.bill({**caps, "supported_durations": None})[1], {"seconds": None, "usd": None})
+
+    def test_the_bill_refuses_a_silent_model(self) -> None:
+        done, bill = self.bill({**CAPS, "generate_audio": False})
+        self.assert_one_line_error(done, "cannot generate sound", "--no-sfx")
+        self.assertIsNone(bill)
+
     def test_only_declared_parameters_are_sent(self) -> None:
         caps = {"id": "acme/video", "supported_durations": None, "supported_resolutions": None, "supported_aspect_ratios": None, "supported_frame_images": None, "generate_audio": None, "seed": None}
         server = self.mock(self.routes(caps=caps))

@@ -230,6 +230,42 @@ test("video: a text-only model is refused before billing", async () => {
   assert.equal(requests.length, 0);
 });
 
+test("video: sound on a silent model is refused before billing", async () => {
+  writeFileSync(path.join(dir, "panel.png"), PNG);
+  const entries = [{ provider: "replicate", id: "acme/wan", operations: ["image-to-video"], audio: false }];
+  const env = { REPLICATE_API_TOKEN: KEY };
+  const item = videoRequest().item;
+  assertReported(await run(videoRequest({ item: { ...item, audio: true } }), { env, entries }), "cannot generate sound", "--no-sfx");
+  assert.equal(requests.length, 0);
+  // Silent clips are what such a model makes.
+  await run(videoRequest({ item: { ...item, audio: false } }), { env, entries });
+  assert.equal(requests.filter((r) => r.method === "POST").length, 1);
+});
+
+test("video: the bill counts the lengths the model makes, and generates nothing", async () => {
+  const out = path.join(dir, "bill.json");
+  const entry = { provider: "replicate", id: "acme/wan", operations: ["image-to-video"], durations: [5, 10], resolutions: ["720p"], audio: true, prices: [{ usdPerSecond: 0.2, audio: true }, { usdPerSecond: 0.1, audio: false }] };
+  const clip = { frames: 73, width: 1280, height: 704, audio: true };
+  const bill = async (entries, over = {}) => {
+    const check = [{ id: "a", ...clip, ...over }, { id: "b", ...clip, ...over, frames: 145 }];
+    return run({ kind: "video", provider: "replicate", model: "acme/wan", out, item: {}, check }, { env: { REPLICATE_API_TOKEN: KEY }, entries });
+  };
+  const written = () => JSON.parse(readFileSync(out, "utf8"));
+  assert.equal((await bill([entry])).code, 0);
+  assert.deepEqual(written(), { seconds: 15, usd: 3 });
+  await bill([entry], { audio: false });
+  assert.deepEqual(written(), { seconds: 15, usd: 1.5 });
+  await bill([{ ...entry, prices: [] }]);
+  assert.deepEqual(written(), { seconds: 15, usd: null });
+  for (const unknown of [[], [{ ...entry, durations: null }]]) {
+    await bill(unknown);
+    assert.deepEqual(written(), { seconds: null, usd: null });
+  }
+  assertReported(await bill([{ ...entry, audio: false }]), "cannot generate sound");
+  assert.match((await bill([{ ...entry, audio: null }])).stderr, /does not say whether/);
+  assert.equal(requests.length, 0);
+});
+
 test("video: a failed job is one line naming the provider message", async () => {
   writeFileSync(path.join(dir, "panel.png"), PNG);
   routes.set("POST /v1/models/acme/wan/predictions", (req, res) => json(res, 201, predicted({ status: "starting" })));

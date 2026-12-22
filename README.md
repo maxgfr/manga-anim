@@ -159,8 +159,11 @@ manga anime vs-s3 --backend openrouter --image-model <id> --video-model <id> --m
 | `--shots 3,4` | Only these shots. |
 | `--key-shots-only` | Only the shots marked with `manga animate` move; the others keep their key image and a camera move. |
 | `--keyframes-only` | Stop after the images, to check them before paying for clips. |
-| `--max-seconds` | Refuse to start above this many seconds of video. |
-| `--dry-run` | Show what would be generated, without calling a model. |
+| `--max-seconds` | Refuse to start above this many seconds of video, counted in the lengths the model makes: a 3 s shot is 5 s with a model that makes 5 or 10 s clips. A model that does not publish its lengths is refused. |
+| `--dry-run` | Show what would be generated, without calling a model or writing a file. |
+
+Before the first image is drawn, a run checks the video model and prints the seconds to be billed,
+with their price when the provider lists it.
 
 Key images and clips are cached, so a rerun only pays for what is missing. Key images reuse the
 drawing backends and clips the animation backends, so `--backend local` and `connect` work too.
@@ -169,8 +172,8 @@ drawing backends and clips the animation backends, so `--backend local` and `con
 The analysis filters out onomatopoeia, so give each shot its sounds:
 `manga animate vs-s3 12 --sound "knuckles knocking on a door" --characters Thorfinn`. A run ends by
 listing the shots without sound effects (a still image, or a clip the model returned silent) and the
-command to fix each one. A local model makes no sound, and neither does a model whose
-`generate_audio` is false: the run refuses it before billing, unless you pass `--no-sfx`.
+command to fix each one. A local model makes no sound, and neither does a model listed
+as silent: the run refuses it before billing, unless you pass `--no-sfx`.
 
 **The look stays the same.** `anime.toml` is the project's style bible. It pins the art style to one
 era in every image and clip prompt, and the first shot drawn becomes the reference image for all the

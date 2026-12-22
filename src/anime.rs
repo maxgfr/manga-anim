@@ -281,14 +281,16 @@ struct KeyPlan {
     todo: Vec<DrawItem>,
 }
 
-/// Saves each panel for the workers and finds which key images are missing. A face or reference
-/// not drawn yet cannot be hashed: those shots simply count as still to draw.
-fn plan_keyframes(project: &Project, shots: &[&Shot], opts: &Options, bible: &Bible, reference: Option<&(String, PathBuf)>) -> Result<KeyPlan> {
+/// Finds which key images are missing and, with `write`, saves each panel for the workers. A face
+/// or reference not drawn yet cannot be hashed: those shots simply count as still to draw.
+fn plan_keyframes(project: &Project, shots: &[&Shot], opts: &Options, bible: &Bible, reference: Option<&(String, PathBuf)>, write: bool) -> Result<KeyPlan> {
     let bank = characters::bank(project);
     let faces_dir = style_dir(project, bible.style()).join("faces");
     let work = project.path("work/anime");
-    fs::create_dir_all(&work)?;
-    fs::create_dir_all(project.path("keyframes"))?;
+    if write {
+        fs::create_dir_all(&work)?;
+        fs::create_dir_all(project.path("keyframes"))?;
+    }
     let (width, height) = key_size(opts.format);
     let mut pages = HashMap::new();
     let mut plan = KeyPlan { paths: HashMap::new(), todo: Vec::new() };
@@ -299,7 +301,9 @@ fn plan_keyframes(project: &Project, shots: &[&Shot], opts: &Options, bible: &Bi
         }
         let panel = crop_panel(&pages[&shot.page], &shot.bbox);
         let source = work.join(format!("{}.png", shot.id));
-        panel.save(&source)?;
+        if write {
+            panel.save(&source)?;
+        }
         let faces = shot_faces(shot, &bank);
         let names: Vec<&str> = faces.iter().map(|f| f.0.as_str()).collect();
         let style_image = reference.filter(|(id, _)| *id != shot.id).map(|(_, path)| path);
@@ -368,6 +372,27 @@ fn clips_to_generate(project: &Project, tl: &Timeline, ids: &[String], opts: &Op
     let mut pending: Vec<String> = open.iter().map(|s| s.id.clone()).collect();
     pending.extend(animate::pending(project, &known, &clip_settings(opts, bible, plan.paths.clone()))?);
     Ok(pending)
+}
+
+/// Holds the clips to `--max-seconds` and to what the model can do, before the key images are paid.
+fn check_bill(project: &Project, planned: &Timeline, clips: &[String], opts: &Options, bible: &Bible) -> Result<()> {
+    if opts.video.is_local() {
+        return Ok(());
+    }
+    let shots: Vec<&Shot> = planned.shots.iter().filter(|s| clips.contains(&s.id)).collect();
+    let bill = animate::bill(project, &shots, &clip_settings(opts, bible, HashMap::new()), key_size(opts.format))?;
+    match (bill.seconds, opts.max_seconds) {
+        (Some(seconds), Some(max)) if seconds > max => {
+            bail!("the lengths this model makes come to {seconds:.0} s of video, over --max-seconds {max:.0}: use --shots, --key-shots-only, another model or a higher limit")
+        }
+        (None, Some(max)) => bail!("this model does not publish its clip lengths, so --max-seconds {max:.0} cannot be held: pick another one, or drop --max-seconds to accept what it makes"),
+        (Some(seconds), _) => {
+            let price = bill.usd.map(|usd| format!(", about ${usd:.2} at its listed price")).unwrap_or_default();
+            println!("{seconds:.0} s of video to be billed{price}, plus the images");
+        }
+        (None, None) => println!("this model does not publish its clip lengths: more seconds than that may be billed"),
+    }
+    Ok(())
 }
 
 fn needs_direction(shot: &Shot) -> bool {
@@ -480,7 +505,7 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
 
     let selected: Vec<&Shot> = tl.shots.iter().filter(|s| ids.contains(&s.id)).collect();
     let faces = plan_faces(project, &selected, &bible);
-    let plan = plan_keyframes(project, &selected, opts, &bible, known_reference.as_ref())?;
+    let plan = plan_keyframes(project, &selected, opts, &bible, known_reference.as_ref(), !opts.dry_run)?;
     let planned = marked(&tl, &ids, opts.key_shots_only);
     let clips = if opts.keyframes_only { Vec::new() } else { clips_to_generate(project, &planned, &ids, opts, &bible, &plan)? };
     // Not sum(): an empty float sum is -0.0, printed as "-0".
@@ -490,6 +515,9 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
         println!("{} character faces to draw and remember", faces.len());
     }
     if opts.dry_run {
+        if !clips.is_empty() && !opts.video.is_local() {
+            println!("a model with fixed clip lengths bills more than that; --max-seconds is checked against the real lengths before anything is paid");
+        }
         return Ok(());
     }
     if let Some(max) = opts.max_seconds.filter(|max| seconds > *max) {
@@ -501,6 +529,7 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
     }
     if !clips.is_empty() {
         opts.video.check_key()?;
+        check_bill(project, &planned, &clips, opts, &bible)?;
     }
     if let Some(src) = &source
         && src.path("anime").exists()
@@ -526,17 +555,18 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
         None => {
             // The first image sets the look: every other one is drawn to match it.
             let first = selected[0];
-            let plan = plan_keyframes(project, &[first], opts, &bible, None)?;
+            let plan = plan_keyframes(project, &[first], opts, &bible, None, true)?;
             if !plan.todo.is_empty() {
                 story::draw_items(&project.root, &opts.image, plan.todo)?;
             }
+            fs::create_dir_all(style_dir(project, style))?;
             fs::copy(&plan.paths[&first.id], &reference_path).with_context(|| format!("reference image not generated for shot {}", first.id))?;
             bible.reference_shots.insert(style.name().to_string(), first.id.clone());
             save_bible(project, &bible)?;
             (first.id.clone(), reference_path.clone())
         }
     };
-    let plan = plan_keyframes(project, &selected, opts, &bible, Some(&reference))?;
+    let plan = plan_keyframes(project, &selected, opts, &bible, Some(&reference), true)?;
     let keyframes = plan.paths;
     if !plan.todo.is_empty() {
         story::draw_items(&project.root, &opts.image, plan.todo)?;

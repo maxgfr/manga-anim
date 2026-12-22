@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::backend::Backend;
@@ -158,12 +158,15 @@ struct ConnectJob<'a> {
     items: Vec<Item>,
 }
 
-/// The clips still to generate, and shot → clip for every animated shot.
-fn plan_clips(project: &Project, shots: &[&Shot], settings: &Settings) -> Result<(Vec<Item>, HashMap<String, PathBuf>)> {
+/// The clips still to generate, and shot → clip for every animated shot. With `write`, also saves
+/// the first frame of each clip to generate, for the worker.
+fn plan_clips(project: &Project, shots: &[&Shot], settings: &Settings, write: bool) -> Result<(Vec<Item>, HashMap<String, PathBuf>)> {
     let mut clips = HashMap::new();
     let work = project.path("work/animate");
-    fs::create_dir_all(&work)?;
-    fs::create_dir_all(project.path("clips"))?;
+    if write {
+        fs::create_dir_all(&work)?;
+        fs::create_dir_all(project.path("clips"))?;
+    }
     let mut items = Vec::new();
     let mut pages = HashMap::new();
     for shot in shots.iter().filter(|s| s.mode == Mode::Animate) {
@@ -178,7 +181,6 @@ fn plan_clips(project: &Project, shots: &[&Shot], settings: &Settings) -> Result
             }
         };
         let image_path = work.join(format!("{}.png", shot.id));
-        panel.save(&image_path)?;
         let prompt = shot_prompt(shot, settings);
         let frames = shot_frames(shot, settings);
         let (width, height) = clip_size(panel.width(), panel.height(), settings.max_area);
@@ -187,6 +189,9 @@ fn plan_clips(project: &Project, shots: &[&Shot], settings: &Settings) -> Result
         h.update(clip_params(&prompt, width, height, frames, settings));
         let out = project.path(format!("clips/{}.mp4", &hex::encode(h.finalize())[..16]));
         if !out.exists() {
+            if write {
+                panel.save(&image_path)?;
+            }
             items.push(Item {
                 id: shot.id.clone(),
                 image: image_path.to_string_lossy().into(),
@@ -207,7 +212,39 @@ fn plan_clips(project: &Project, shots: &[&Shot], settings: &Settings) -> Result
 
 /// The ids of the shots whose clip is not generated yet.
 pub fn pending(project: &Project, shots: &[&Shot], settings: &Settings) -> Result<Vec<String>> {
-    Ok(plan_clips(project, shots, settings)?.0.into_iter().map(|i| i.id).collect())
+    Ok(plan_clips(project, shots, settings, false)?.0.into_iter().map(|i| i.id).collect())
+}
+
+/// What a provider will bill for some clips, from its free model list.
+#[derive(Debug, Default, PartialEq, Deserialize)]
+pub struct Bill {
+    /// `None` when the model does not publish its clip lengths.
+    pub seconds: Option<f64>,
+    /// At the listed price, `None` when there is none.
+    pub usd: Option<f64>,
+}
+
+/// Asks the worker what the clips of `shots` will be billed: a model with fixed lengths makes a
+/// 5 s clip of a 3 s shot. A model that cannot do the job (no first frame, no sound) is refused
+/// here. `frame` is the size of the key images, which may not be drawn yet.
+pub fn bill(project: &Project, shots: &[&Shot], settings: &Settings, frame: (u32, u32)) -> Result<Bill> {
+    let (width, height) = clip_size(frame.0, frame.1, settings.max_area);
+    let items: Vec<_> = shots
+        .iter()
+        .map(|s| serde_json::json!({ "id": s.id, "frames": shot_frames(s, settings), "width": width, "height": height, "audio": settings.sound }))
+        .collect();
+    let out = project.path("work/bill.json");
+    let mut job = serde_json::json!({ "check": out, "items": items });
+    let fields = match &settings.backend {
+        Backend::Local => return Ok(Bill::default()),
+        Backend::OpenRouter { model } => serde_json::json!({ "backend": "openrouter", "model": model }),
+        Backend::Connect { provider, model } => serde_json::to_value(connect::Fields::new(provider, model, &connect::ensure_worker()?))?,
+    };
+    job.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    fs::remove_file(&out).ok();
+    worker::run("animate", &job, &project.path("work/bill_job.json"))?;
+    let text = fs::read_to_string(&out).with_context(|| format!("bill not written: {}", out.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("invalid bill: {}", out.display()))
 }
 
 /// Generates the missing clips. Returns shot → clip for every animated shot.
@@ -223,7 +260,7 @@ pub fn ensure_clips(project: &Project, shots: &[&Shot], settings: &Settings) -> 
             model.display()
         );
     }
-    let (items, clips) = plan_clips(project, shots, settings)?;
+    let (items, clips) = plan_clips(project, shots, settings, true)?;
     if !items.is_empty() {
         let job_path = project.path("work/animate_job.json");
         match &settings.backend {

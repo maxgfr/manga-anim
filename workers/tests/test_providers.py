@@ -330,6 +330,14 @@ class ConnectWorkers(Case):
         self.assertEqual((request["kind"], request["poll_interval_s"], request["poll_timeout_s"]), ("video", 1, 9))
         self.assertNotIn("steps", request["item"])
 
+    def test_the_bill_is_asked_for_in_one_request(self) -> None:
+        out = self.dir / "bill.json"
+        items = [{"id": i, "frames": 73, "width": 1280, "height": 704, "audio": True} for i in ("a", "b")]
+        done = self.run_connect("animate", {"check": str(out), "items": items}, b'{"seconds": 10, "usd": null}')
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(out.read_text()), {"seconds": 10, "usd": None})
+        self.assertEqual((self.request()["kind"], self.request()["check"]), ("video", items))
+
     @unittest.skipUnless((WORKERS / "connect/node_modules/llm-connect").exists(), "the connect worker is not installed (npm ci)")
     def test_real_worker_end_to_end_against_a_mock(self) -> None:
         mp3 = media("-f", "lavfi", "-i", "sine=frequency=440:duration=0.5", "-c:a", "libmp3lame", "-f", "mp3")

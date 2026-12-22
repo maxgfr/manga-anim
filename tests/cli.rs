@@ -25,7 +25,7 @@ impl Env {
 
     fn run_in(&self, cwd: &Path, args: &[&str]) -> Output {
         let path = format!("{}:{}", self.bin.display(), std::env::var("PATH").unwrap());
-        Command::new(env!("CARGO_BIN_EXE_manga")).args(args).current_dir(cwd).env("MANGA_HOME", &self.home).env("PATH", path).output().unwrap()
+        Command::new(env!("CARGO_BIN_EXE_manga")).args(args).current_dir(cwd).env("MANGA_HOME", &self.home).env("PATH", path).env("OPENROUTER_API_KEY", "test-key-not-real").output().unwrap()
     }
 
     fn run(&self, args: &[&str]) -> Output {
@@ -48,6 +48,28 @@ impl Env {
         let path = self.bin.join(name);
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Stands in for the workers: draws every image asked for and answers `bill` when asked what
+    /// the clips cost. The tasks that ran are in `tasks()`.
+    fn fake_workers(&self, bill: &str) {
+        let dir = self.dir.path().display();
+        image::RgbImage::new(32, 18).save(self.dir.path().join("drawn.png")).unwrap();
+        fs::write(self.dir.path().join("bill.json"), bill).unwrap();
+        let field = |name: &str| format!(r#"grep -o '"{name}": "[^"]*"' "$job" | cut -d'"' -f4"#);
+        self.fake_tool(
+            "uv",
+            &format!(
+                "for job; do :; done\necho \"$7\" >> '{dir}/tasks'\n{} | while read -r out; do mkdir -p \"$(dirname \"$out\")\"; cp '{dir}/drawn.png' \"$out\"; done\n\
+                 {} | while read -r out; do cp '{dir}/bill.json' \"$out\"; done",
+                field("out"),
+                field("check")
+            ),
+        );
+    }
+
+    fn tasks(&self) -> String {
+        fs::read_to_string(self.dir.path().join("tasks")).unwrap_or_default()
     }
 
     /// A folder of `n` valid one-chapter pages, under the test directory.
@@ -74,6 +96,13 @@ impl Env {
         self.ok(&["import", src.to_str().unwrap(), "--title", "t", "--chapter", "1"]);
         self.ok(&["project", "new", name, "--title", "t", "--from", "ch1", "--to", "ch1", "--lang", "en"]);
     }
+}
+
+/// Every file and folder under `dir`, with the size of the files.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let mut v: Vec<(PathBuf, u64)> = walkdir::WalkDir::new(dir).into_iter().map(|e| e.unwrap()).map(|e| (e.path().to_path_buf(), if e.file_type().is_file() { e.metadata().unwrap().len() } else { 0 })).collect();
+    v.sort();
+    v
 }
 
 fn text(out: &Output) -> String {
@@ -291,6 +320,52 @@ fn anime_dry_run_counts_without_a_key_or_a_model() {
     let out = env.ok(&anime_args(&[]));
     assert!(out.contains("2 shots: 2 key images to draw, 2 clips to generate (about 6 s of video)"), "{out}");
     assert_eq!(fs::read_to_string(env.project("p/timeline.json")).unwrap(), ANIME_TIMELINE, "marks stay out of the timeline");
+}
+
+#[test]
+fn a_dry_run_writes_nothing() {
+    let env = anime_project();
+    // Key images already drawn: planning then looks at the clips as well.
+    env.fake_workers(r#"{"seconds":6,"usd":null}"#);
+    env.ok(&KEYFRAMES);
+    for dir in ["p/work", "p/clips"] {
+        fs::remove_dir_all(env.project(dir)).ok();
+    }
+    let before = snapshot(&env.home);
+    let out = env.ok(&anime_args(&[]));
+    assert!(out.contains("0 key images to draw, 2 clips"), "{out}");
+    assert_eq!(snapshot(&env.home), before);
+}
+
+const KEYFRAMES: [&str; 7] = ["anime", "p", "--backend", "openrouter", "--image-model", "i/m", "--keyframes-only"];
+
+#[test]
+fn key_images_need_no_character_portrait() {
+    let env = anime_project();
+    env.fake_workers("");
+    env.ok(&KEYFRAMES);
+    assert!(env.project("p/anime/color/reference.png").exists());
+}
+
+#[test]
+fn anime_holds_the_limit_to_what_the_model_bills() {
+    let paid = |bill: &str, limit: &[&str]| {
+        let env = anime_project();
+        env.fake_workers(bill);
+        let mut args = anime_args(limit);
+        args.retain(|a| *a != "--dry-run");
+        let out = text(&env.run(&args));
+        (env.tasks().contains("draw"), out)
+    };
+    // The shots last 6 s, but the model only makes 5 s clips.
+    let (drawn, out) = paid(r#"{"seconds":10.0,"usd":4.0}"#, &["--max-seconds", "6"]);
+    assert!(!drawn && out.contains("10 s of video, over --max-seconds 6"), "{out}");
+    let (drawn, out) = paid(r#"{"seconds":null,"usd":null}"#, &["--max-seconds", "6"]);
+    assert!(!drawn && out.contains("does not publish its clip lengths"), "{out}");
+    let (drawn, out) = paid(r#"{"seconds":10.0,"usd":4.0}"#, &["--max-seconds", "10"]);
+    assert!(drawn && out.contains("10 s of video to be billed, about $4.00"), "{out}");
+    let (drawn, out) = paid(r#"{"seconds":null,"usd":null}"#, &[]);
+    assert!(drawn, "{out}");
 }
 
 #[test]

@@ -5,6 +5,8 @@
 // is never read from the request and never written anywhere. The raw bytes go to `out` and one
 // JSON line {mediaType, warnings, costUsd?} goes to stdout. A failure prints one line on stderr
 // and exits with EXIT_REPORTED, the code the callers treat as "already explained".
+// A video request with `check: [items]` generates nothing: it refuses a model that cannot make these
+// clips and writes what they would be billed to `out`, {seconds, usd}, null when nobody knows.
 
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -15,7 +17,7 @@ import { describeError, scrubSecret } from "llm-connect";
 import { IMAGE_PROVIDER_INFO, loadImageModel } from "llm-connect/image";
 import { generateSpeechAudio, SPEECH_PROVIDER_INFO } from "llm-connect/speech";
 import { checkVideo, downloadVideo, startVideo, VIDEO_PROVIDER_INFO } from "llm-connect/video";
-import { listImageModels, listVideoModels } from "llm-models";
+import { listImageModels, listVideoModels, videoPricePerSecond } from "llm-models";
 
 export const EXIT_REPORTED = 3;
 // Used only by the tests, and restricted to loopback so it can never send the key elsewhere.
@@ -87,12 +89,16 @@ export function pickResolution(shortSide, supported) {
   return known.find((r) => resolutionHeight(r) >= shortSide) ?? known.at(-1);
 }
 
+// 4n+1 frames: the extra frame must not bill one more second (73 frames is a 3 s clip).
+function clipDuration(entry, item) {
+  return pickDuration((item.frames - 1) / FPS, entry?.durations);
+}
+
 /** Only what the model declares is sent, so an unsupported value cannot be rejected or billed. */
 export function videoParams(entry, item) {
   if (!entry) return {};
   const params = {
-    // 4n+1 frames: the extra frame must not bill one more second (73 frames is a 3 s clip).
-    durationS: pickDuration((item.frames - 1) / FPS, entry.durations),
+    durationS: clipDuration(entry, item),
     aspectRatio: pickRatio(item.width, item.height, entry.aspectRatios),
     resolution: pickResolution(Math.min(item.width, item.height), entry.resolutions),
     ...(entry.audio === true ? { audio: Boolean(item.audio) } : {}), // Without it, do not pay for a sound track.
@@ -194,11 +200,37 @@ async function waitForVideo(settings, job, request) {
   }
 }
 
-async function runVideo(settings, request, warn) {
-  const { item } = request;
+/** The model's catalog entry, once nothing in it says that it cannot make these clips. */
+async function videoEntry(settings, items, warn) {
   const entry = await catalogEntry("video", settings.provider, settings.model, warn);
   if (entry?.operations?.length && !entry.operations.includes("image-to-video"))
     throw new Reported(`${settings.model} cannot start from an image: pick an image-to-video model, or render with --no-animate`);
+  if (entry && items.some((i) => i.audio)) {
+    if (entry.audio === false) throw new Reported(`${settings.model} cannot generate sound: pick a model that can, or use --no-sfx`);
+    if (entry.audio !== true) warn(`the catalog does not say whether ${settings.model} generates sound: the clips may come back silent`);
+  }
+  return entry;
+}
+
+function sum(values) {
+  return values.some((v) => v == null) ? null : values.reduce((a, b) => a + b, 0);
+}
+
+async function checkVideos(settings, request, warn) {
+  const entry = await videoEntry(settings, request.check, warn);
+  const clips = request.check.map((item) => {
+    const { durationS: seconds, resolution } = videoParams(entry, item);
+    const price = entry?.prices ? videoPricePerSecond(entry, { resolution, audio: Boolean(item.audio) }) : null;
+    return { seconds, usd: seconds != null && price != null ? seconds * price : null };
+  });
+  const bill = { seconds: sum(clips.map((c) => c.seconds)), usd: sum(clips.map((c) => c.usd)) };
+  return { data: JSON.stringify(bill), mediaType: "application/json" };
+}
+
+async function runVideo(settings, request, warn) {
+  if (request.check) return checkVideos(settings, request, warn);
+  const { item } = request;
+  const entry = await videoEntry(settings, [item], warn);
   const data = await readFile(item.image);
   const job = await startVideo(settings, {
     prompt: item.prompt,

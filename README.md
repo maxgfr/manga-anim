@@ -227,7 +227,9 @@ OpenRouter, to the company serving the model), and each page is billed.** The re
 same: a forgotten bubble keeps its OCR, an invented id is ignored, and a refused or truncated page
 keeps its OCR. A model that cannot do structured output is asked for plain JSON; if the reply still
 cannot be read the run stops with a one-line error and the finished pages are kept.
-`--force` is needed to redo pages already reviewed by another provider.
+`--force` is needed to redo pages already reviewed by another provider. It replaces your corrections:
+the previous analysis is kept in the project's `previous/` folder, as is a timeline replaced with
+`manga timeline --reset`.
 
 ## Generation backends
 

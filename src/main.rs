@@ -74,7 +74,7 @@ enum Cmd {
         /// magi (local, characters), vision (local, fast) or api (vision + proofreading by the Claude API, or another provider).
         #[arg(long, default_value = "magi")]
         detector: String,
-        /// Re-analyze even pages already analyzed (overwrites corrections).
+        /// Re-analyze even pages already analyzed (corrections are replaced; the previous version goes to the project's `previous/`).
         #[arg(long)]
         force: bool,
         /// With --detector api: anthropic (default), openrouter, openai or google (billed, sends the pages to that provider).
@@ -113,7 +113,7 @@ enum Cmd {
         /// Seconds of full-page shot on each page (0 for none).
         #[arg(long, default_value_t = 1.5)]
         page_intro: f64,
-        /// Discard manual adjustments from the existing timeline.
+        /// Discard manual adjustments from the existing timeline (it goes to the project's `previous/`).
         #[arg(long)]
         reset: bool,
     },
@@ -475,6 +475,10 @@ fn analyze(project: &Project, detector: &str, force: bool, review: Option<Review
         review.check_key()?;
         println!("reviewing with {} on {} (billed per use; the pages are sent to this provider)", review.model, review.provider);
     }
+    if force {
+        // The corrections made in the reader are in there.
+        project.keep_previous("analysis")?;
+    }
     println!("analyzing {} pages ({detector}, {} known characters)", pages.len(), character_bank.len());
     let job = AnalyzeJob {
         lang: project.cfg.lang.clone(),
@@ -611,11 +615,17 @@ fn dispatch() -> Result<()> {
                 println!("project {}: {} pages ({} → {})\n{}", p.cfg.name, p.cfg.pages.len(), p.cfg.from, p.cfg.to, p.root.display());
             }
             ProjectCmd::List => {
-                if let Ok(entries) = std::fs::read_dir(home::projects_dir()) {
-                    for e in entries.flatten() {
-                        if let Ok(p) = Project::open(&e.file_name().to_string_lossy()) {
-                            println!("{:<24} {:<30} {} → {}  {} pages  [{}]", p.cfg.name, p.cfg.title, p.cfg.from, p.cfg.to, p.cfg.pages.len(), p.cfg.lang);
-                        }
+                let entries = std::fs::read_dir(home::projects_dir()).into_iter().flatten().flatten();
+                let mut names: Vec<String> = entries.filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| !n.starts_with('.')).collect();
+                names.sort_by_key(|n| home::natural_key(n));
+                if names.is_empty() {
+                    println!("no project yet: manga project new <name> --title <title> --from ch1 --to ch1 --lang en");
+                }
+                for name in names {
+                    match Project::open(&name) {
+                        Ok(p) => println!("{:<24} {:<30} {} → {}  {} pages  [{}]", p.cfg.name, p.cfg.title, p.cfg.from, p.cfg.to, p.cfg.pages.len(), p.cfg.lang),
+                        // A project that cannot be opened is still there: do not let it vanish.
+                        Err(e) => println!("{name:<24} {}", format!("{e:#}").split_whitespace().collect::<Vec<_>>().join(" ")),
                     }
                 }
             }

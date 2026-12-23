@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -100,7 +100,21 @@ impl Cast {
         if !path.exists() {
             fs::write(&path, default_cast(&project.cfg.lang))?;
         }
-        Ok(toml::from_str(&fs::read_to_string(path)?)?)
+        let cast: Self = toml::from_str(&fs::read_to_string(&path)?).with_context(|| format!("invalid voices: {}", path.display()))?;
+        cast.check().with_context(|| format!("invalid voices: {}", path.display()))?;
+        Ok(cast)
+    }
+
+    /// A speed that cannot be read would otherwise be taken for 1, and the voice sound wrong.
+    fn check(&self) -> Result<()> {
+        let valid = |s: f64| s.is_finite() && s > 0.0;
+        ensure!(valid(self.speed), "speed = {} is not a speed: 1.0 is normal, 0.9 slower", self.speed);
+        for spec in [&self.narrator].into_iter().chain(&self.pool).chain(self.voices.values()) {
+            if let Some((voice, speed)) = spec.split_once('@') {
+                ensure!(speed.parse().is_ok_and(valid), "\"{spec}\": \"{speed}\" is not a speed, write for example \"{voice}@0.9\"");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -364,6 +378,16 @@ mod tests {
         let cast: Cast = toml::from_str(&default_cast("fr")).unwrap();
         let mut c = Casting::new(&cast);
         assert_eq!(c.voice(Some("x")), ("ff_siwis".into(), 0.9));
+    }
+
+    #[test]
+    fn a_speed_that_cannot_be_read_is_refused() {
+        let cast = |speed: &str, voice: &str| toml::from_str::<Cast>(&format!("speed = {speed}\nnarrator = \"{voice}\"\npool = []")).unwrap().check();
+        assert!(cast("1.0", "ff_siwis@0.9").is_ok());
+        assert!(cast("1.0", "ff_siwis").is_ok());
+        for (speed, voice) in [("1.0", "ff_siwis@0,9"), ("1.0", "ff_siwis@0"), ("0.0", "ff_siwis"), ("-1.0", "ff_siwis")] {
+            assert!(cast(speed, voice).is_err(), "{speed} {voice}");
+        }
     }
 
     #[test]

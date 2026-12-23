@@ -253,6 +253,9 @@ pub fn run(project: &Project, opts: &Options, reset: bool) -> Result<Timeline> {
         Some(Timeline::load(project).context("the existing timeline cannot be read, so its manual adjustments cannot be kept: fix the file, or pass --reset to discard them")?)
     };
     let timeline = build(project, &analyses, &audio, opts, previous.as_ref());
+    if reset {
+        project.keep_previous("timeline.json")?;
+    }
     timeline.save(project)?;
     Ok(timeline)
 }

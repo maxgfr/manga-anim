@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use crate::animate::{self, Settings};
 use crate::backend::{Backend, Review};
 use crate::characters;
-use crate::home::write_atomic;
+use crate::home::{copy_tree, write_atomic};
 use crate::project::Project;
 use crate::render::{self, Format, RenderOptions, Style, crop_panel};
 use crate::story::{self, DrawItem};
@@ -154,19 +154,6 @@ fn resolve_bible(project: &Project, source: Option<&Project>, opts: &Options) ->
 
 fn clean(value: &Option<String>) -> Option<String> {
     value.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(String::from)
-}
-
-fn copy_tree(from: &Path, to: &Path) -> Result<()> {
-    fs::create_dir_all(to)?;
-    for entry in fs::read_dir(from)?.flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_tree(&entry.path(), &target)?;
-        } else {
-            fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
 }
 
 fn style_dir(project: &Project, style: AnimeStyle) -> PathBuf {

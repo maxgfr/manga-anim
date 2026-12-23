@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::home::{projects_dir, slugify};
+use crate::home::{copy_tree, projects_dir, slugify, write_atomic};
 use crate::library;
 
 /// Reading direction: `rtl` for Japanese manga, `ltr` for comics and webtoons.
@@ -81,13 +81,33 @@ impl Project {
 
     pub fn open(name: &str) -> Result<Self> {
         let root = Self::dir(name);
-        let text = fs::read_to_string(root.join("project.toml"))
-            .with_context(|| format!("project not found: {} (manga project new …)", root.display()))?;
-        Ok(Self { cfg: toml::from_str(&text)?, root })
+        let path = root.join("project.toml");
+        if !path.exists() && root.join("story.json").exists() {
+            bail!("the spin-off {0} is not built yet: manga story build {0}", slugify(name));
+        }
+        let text = fs::read_to_string(&path).with_context(|| format!("project not found: {} (manga project new …)", root.display()))?;
+        let cfg = toml::from_str(&text).with_context(|| format!("invalid project: {}", path.display()))?;
+        Ok(Self { cfg, root })
     }
 
     pub fn save(&self) -> Result<()> {
-        fs::write(self.root.join("project.toml"), toml::to_string_pretty(&self.cfg)?)?;
+        write_atomic(&self.root.join("project.toml"), toml::to_string_pretty(&self.cfg)?)?;
+        Ok(())
+    }
+
+    /// Copies a file or folder of the project about to be replaced to `previous/<name>-<n>`, and
+    /// says where: it may hold hours of corrections. Nothing to keep is not an error.
+    pub fn keep_previous(&self, rel: &str) -> Result<()> {
+        let source = self.path(rel);
+        if !source.exists() {
+            return Ok(());
+        }
+        let (name, extension) = rel.rsplit_once('.').map_or((rel, String::new()), |(n, e)| (n, format!(".{e}")));
+        let dest = (1..).map(|i| self.path(format!("previous/{name}-{i}{extension}"))).find(|p| !p.exists()).unwrap();
+        fs::create_dir_all(self.path("previous"))?;
+        let copied = if source.is_dir() { copy_tree(&source, &dest) } else { fs::copy(&source, &dest).map(|_| ()) };
+        copied.with_context(|| format!("{rel} was not replaced: it could not be copied to {} first", dest.display()))?;
+        println!("the {rel} being replaced is kept in {}", dest.display());
         Ok(())
     }
 
@@ -109,6 +129,7 @@ impl Project {
         let root = Self::dir(name);
         // The analysis, voices and edit of the old range would silently apply to the new pages.
         ensure!(!root.join("project.toml").exists(), "project {} already exists: pick another name, or delete {} first", slugify(name), root.display());
+        ensure!(!root.join("story.json").exists(), "{} is a spin-off: pick another name, or build it with manga story build {0}", slugify(name));
         let title = slugify(title);
         let chapters = library::chapters(&title)?;
         let mut selected = Vec::new();

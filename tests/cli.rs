@@ -541,6 +541,52 @@ fn disabled_voices_leave_the_timeline_silent() {
 }
 
 #[test]
+fn replaced_corrections_are_kept_aside() {
+    let env = analyzed_project();
+    let path = env.project("p/analysis/0001.json");
+    let corrected = fs::read_to_string(&path).unwrap().replace("Hello", "Corrected");
+    fs::write(&path, &corrected).unwrap();
+    // A worker that analyzes nothing: only what happens before it matters.
+    env.fake_tool("uv", "exit 0");
+    env.ok(&["analyze", "p", "--detector", "vision", "--force"]);
+    env.ok(&["analyze", "p", "--detector", "vision", "--force"]);
+    assert_eq!(names(&env.project("p/previous")), ["analysis-1", "analysis-2"]);
+    assert_eq!(fs::read_to_string(env.project("p/previous/analysis-1/0001.json")).unwrap(), corrected);
+
+    env.ok(&["timeline", "p"]);
+    let timeline = env.project("p/timeline.json");
+    let edited = fs::read_to_string(&timeline).unwrap().replace(r#""skip": false"#, r#""skip": true"#);
+    fs::write(&timeline, &edited).unwrap();
+    env.ok(&["timeline", "p", "--reset"]);
+    assert_eq!(fs::read_to_string(env.project("p/previous/timeline-1.json")).unwrap(), edited);
+}
+
+#[test]
+fn project_list_shows_what_it_cannot_open() {
+    let env = Env::new();
+    assert!(env.ok(&["project", "list"]).contains("manga project new"), "nothing said on a first start");
+    env.with_project("good");
+    env.with_project("bad");
+    fs::write(env.project("bad/project.toml"), "name = ").unwrap();
+    env.ok(&["story", "new", "spin", "--from", "good"]);
+    let list = env.ok(&["project", "list"]);
+    let line = |name: &str| list.lines().find(|l| l.starts_with(name)).unwrap_or_else(|| panic!("{name} is missing: {list}")).to_string();
+    assert!(line("good").contains("2 pages"), "{list}");
+    assert!(line("bad").contains("project.toml"), "{list}");
+    assert!(line("spin").contains("manga story build spin"), "{list}");
+}
+
+#[test]
+fn a_mistake_in_the_voices_names_the_file() {
+    let env = analyzed_project();
+    for cast in ["narrator = ", "narrator = \"af_heart@fast\"\npool = []"] {
+        fs::write(env.project("p/cast.toml"), cast).unwrap();
+        let err = env.fails(&["timeline", "p"]);
+        assert!(err.contains("cast.toml"), "{err}");
+    }
+}
+
+#[test]
 fn story_new_does_not_take_over_a_regular_project() {
     let env = Env::new();
     env.with_project("src");

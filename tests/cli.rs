@@ -685,6 +685,55 @@ fn doctor_gives_commands_for_the_venv_in_use() {
     assert!(commands.iter().all(|c| c.contains(&venv)), "{out}");
 }
 
+/// Stops `manga read` when the test ends, however it ends.
+struct Reader(std::process::Child);
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+#[test]
+fn the_reader_refuses_to_save_over_a_newer_version() {
+    use std::io::{BufRead, BufReader};
+    let env = analyzed_project();
+    let child = Command::new(env!("CARGO_BIN_EXE_manga"))
+        .args(["read", "p", "--port", "0", "--no-open"])
+        .env("MANGA_HOME", &env.home)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = Reader(child);
+    let mut line = String::new();
+    // The command prints its address first, or stops and closes its output.
+    BufReader::new(reader.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let url = line.split_whitespace().find(|w| w.starts_with("http://")).unwrap_or_else(|| panic!("no address in {line:?}")).to_string();
+    let http = reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(10)).no_proxy().build().unwrap();
+    let page = format!("{url}/api/analysis/0");
+    let path = env.project("p/analysis/0001.json");
+
+    let opened = http.get(&page).send().unwrap();
+    let version = opened.headers().get("etag").expect("no version").clone();
+    let body = opened.text().unwrap();
+    let put = |text: &str, version: &reqwest::header::HeaderValue| {
+        http.put(&page).header("content-type", "application/json").header("if-match", version).body(body.replace("Hello", text)).send().unwrap()
+    };
+    let saved = put("First tab", &version);
+    assert_eq!(saved.status(), 204);
+    assert_eq!(put("Second tab", &version).status(), 412);
+    assert!(fs::read_to_string(&path).unwrap().contains("First tab"));
+    assert_eq!(put("First tab again", saved.headers().get("etag").unwrap()).status(), 204);
+
+    fs::write(&path, "{ broken").unwrap();
+    let answer = http.get(&page).send().unwrap();
+    assert_eq!(answer.status(), 500, "a broken analysis is not a missing one");
+    assert!(answer.text().unwrap().contains("0001.json"));
+    fs::remove_file(&path).unwrap();
+    assert_eq!(http.get(&page).send().unwrap().status(), 404);
+}
+
 #[test]
 fn a_mistake_in_the_voices_names_the_file() {
     let env = analyzed_project();

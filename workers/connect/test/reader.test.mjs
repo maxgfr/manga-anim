@@ -18,6 +18,7 @@ class Node {
   setAttribute() {}
   addEventListener() {}
   scrollIntoView() {}
+  focus() { Node.focused = this; }
   set innerHTML(html) {
     this.html = html;
     this.children = [...html.matchAll(/<(input|textarea|button)([^>]*)>/g)].map(([, tag, attributes]) => {
@@ -32,16 +33,22 @@ class Node {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
 
-async function reader(pages = 4) {
+/** `silent`: no line has a voice yet, so each one waits for a timer, kept in `timers`. */
+async function reader(pages = 4, { silent = false } = {}) {
   const nodes = new Map();
+  const timers = [];
+  const on = {};
   const server = {
     pages: Array.from({ length: pages }, (_, i) => ({ page: `${i}.png`, width: 10, height: 10, panels: [], texts: [{ id: `${i}_t0`, bbox: [0, 0, 1, 1], text: `text ${i}`, speaker: null, essential: true }] })),
     puts: [],
     held: [],
     hold: () => false,
     refuse: null,
+    etag: undefined,
+    broken: null,
   };
-  const fetch = async (url, { method = "GET", body } = {}) => {
+  const etag = () => ({ get: () => server.etag });
+  const fetch = async (url, { method = "GET", body, headers = {} } = {}) => {
     if (url === "/api/project") return { json: async () => ({ title: "T", name: "t", direction: "ltr", pages: server.pages.map((_, i) => ({ file: `${i}.png`, chapter: 1, page: i + 1 })) }) };
     const page = Number(url.split("/").at(-1));
     if (method === "PUT") server.puts.push({ page, sent: JSON.parse(body) });
@@ -49,23 +56,34 @@ async function reader(pages = 4) {
     if (method === "PUT") {
       if (server.refuse instanceof Error) throw server.refuse;
       if (server.refuse) return { ok: false, status: 500, text: async () => server.refuse };
+      if (server.etag && headers["if-match"] && headers["if-match"] !== server.etag) return { ok: false, status: 412, text: async () => "changed" };
       server.pages[page] = JSON.parse(body);
-      return { ok: true, status: 204 };
+      if (server.etag) server.etag += "+";
+      return { ok: true, status: 204, headers: etag() };
     }
+    if (server.broken) return { ok: false, status: 500, text: async () => server.broken };
     const answer = structuredClone(server.pages[page]);
-    return { ok: true, json: async () => answer };
+    return { ok: true, json: async () => answer, headers: etag() };
   };
   const $ = (id) => {
     if (!nodes.has(id)) nodes.set(id, new Node("div"));
     return nodes.get(id);
   };
-  const document = { getElementById: $, createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag), querySelectorAll: () => [], addEventListener() {}, body: new Node("body"), activeElement: { tagName: "BODY" } };
-  class Audio { pause() {} play() { queueMicrotask(() => this.onended()); return Promise.resolve(); } }
-  vm.runInNewContext(SCRIPT, { document, window: { addEventListener() {} }, Image: class extends Node {}, Audio, fetch, history: { replaceState() {} }, location: { hash: "" }, setTimeout, console });
+  const document = { getElementById: $, createElement: (tag) => new Node(tag), createElementNS: (_, tag) => new Node(tag), querySelectorAll: () => [], addEventListener(type, handler) { on[type] = handler; }, body: new Node("body"), activeElement: { tagName: "BODY" } };
+  class Audio { pause() {} play() { if (silent) return Promise.reject(new Error("no voice")); queueMicrotask(() => this.onended()); return Promise.resolve(); } }
+  vm.runInNewContext(SCRIPT, { document, window: { addEventListener() {} }, Image: class extends Node {}, Audio, fetch, history: { replaceState() {} }, location: { hash: "" }, setTimeout: silent ? (f) => timers.push(f) : setTimeout, console });
   await settle();
   const box = () => $("list").children[0]?.querySelector("textarea");
   return {
-    $, server, box,
+    $, server, box, timers,
+    /** Presses a key with a control of this kind focused. Returns whether the reader took it. */
+    press: async (key, tagName = "BODY", modifiers = {}) => {
+      let taken = false;
+      document.activeElement = { tagName };
+      on.keydown({ key, ...modifiers, preventDefault() { taken = true; } });
+      await settle();
+      return taken;
+    },
     edit: (text) => { box().value = text; box().oninput(); },
     click: async (id) => { $(id).onclick(); await settle(); },
     release: async () => { server.held.splice(0).forEach((r) => r()); await settle(); },
@@ -126,4 +144,72 @@ test("playback goes from page to page, and stops at one it cannot leave", async 
   await stuck.click("read");
   await settle();
   assert.equal(stuck.server.puts.length, 1, "it plays the same page over and over");
+});
+
+test("a page changed elsewhere is only replaced when asked to", async () => {
+  const r = await reader();
+  r.server.etag = "v1";
+  await r.click("next");
+  r.edit("mine");
+  // Another tab, or a command, saves the page meanwhile.
+  r.server.pages[1].texts[0].text = "theirs";
+  r.server.etag = "v2";
+  for (let i = 0; i < 2; i++) {
+    await r.click("next");
+    assert.match(r.$("where").textContent, /^page 2\//);
+    assert.match(r.$("status").textContent, /changed in another tab/);
+    assert.equal(r.server.pages[1].texts[0].text, "theirs");
+    assert.equal(r.box().value, "mine");
+  }
+  await r.click("save");
+  assert.equal(r.server.pages[1].texts[0].text, "mine");
+  r.edit("mine again");
+  await r.click("next");
+  assert.match(r.$("where").textContent, /^page 3\//, "its own version is taken for someone else's");
+});
+
+test("an analysis that cannot be read is not said to be missing", async () => {
+  const r = await reader();
+  r.server.broken = "invalid analysis: 0002.json: trailing comma at line 3";
+  await r.click("next");
+  assert.match(r.$("status").textContent, /trailing comma/);
+  assert.doesNotMatch(r.$("status").textContent, /manga analyze/, "analyzing again would replace the corrections");
+});
+
+test("a playback stopped and started again plays once", async () => {
+  const r = await reader(4, { silent: true });
+  await r.click("read");
+  const stopped = r.timers.splice(0);
+  await r.click("read");
+  await r.click("read");
+  stopped.forEach((end) => end());
+  await settle();
+  assert.match(r.$("where").textContent, /^page 1\//, "the stopped playback turned the page");
+});
+
+test("the keyboard keeps its place and its keys", async () => {
+  const r = await reader();
+  r.server.pages[1].texts.push({ ...r.server.pages[1].texts[0], id: "1_t1", text: "second" });
+  await r.click("next");
+  const down = r.$("list").children[0].querySelectorAll("button").find((b) => b.dataset.a === "down");
+  Node.focused = null;
+  down.onclick();
+  assert.equal(r.box().value, "second");
+  assert.ok(Node.focused && Node.focused === r.$("list").children[1].querySelectorAll("button")[1], "the focus is lost when a bubble moves");
+  assert.equal(await r.press(" ", "BUTTON"), false, "Space no longer presses the focused button");
+  await r.press("ArrowRight", "BODY", { altKey: true });
+  assert.match(r.$("where").textContent, /^page 2\//, "a browser shortcut turned the page");
+  await r.press("ArrowRight");
+  assert.match(r.$("where").textContent, /^page 3\//);
+});
+
+test("text from an analysis file is never markup, and every control has a name", async () => {
+  const r = await reader();
+  r.server.pages[1].texts[0].id = "<img src=x onerror=alert(1)>";
+  await r.click("next");
+  const html = r.$("list").children[0].html;
+  assert.ok(!html.includes("<img"), html);
+  for (const [control] of (HTML.split("<main>")[0] + html).matchAll(/<button[^>]*>[^<]*|<textarea[^>]*>|<input type="text"[^>]*>/g)) {
+    assert.match(control, /aria-label="|>.*[a-z]/i, `${control} has no name`);
+  }
 });

@@ -11,8 +11,8 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, "Helvetica Neue", sans-serif; height: 100vh; display: grid; grid-template-rows: auto 1fr; }
-  header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { min-width: 0; overflow-wrap: anywhere; font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
   header .where { color: var(--muted); font-variant-numeric: tabular-nums; }
   header .spacer { flex: 1; }
   button { background: #2a2d35; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
@@ -51,7 +51,9 @@
   #status.dirty { color: var(--accent); }
   #status.error { color: var(--danger); }
   .empty { color: var(--muted); padding: 16px; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } aside { border-left: 0; border-top: 1px solid var(--line); max-height: 45vh; } }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; } aside { border-left: 0; border-top: 1px solid var(--line); max-height: 45vh; } }
+  /* Under 16px, a phone zooms in on the field and loses the page. */
+  @media (pointer: coarse) { .item input[type=text], .item textarea { font-size: 16px; } button { min-height: 36px; min-width: 36px; } }
 </style>
 </head>
 <body>
@@ -61,15 +63,15 @@
   <span class="spacer"></span>
   <label class="toggle"><input type="checkbox" id="overlay" checked> Overlays</label>
   <button id="read" title="Plays the page's bubbles in order (Space)">▶ Play</button>
-  <button id="prev">◀</button>
-  <button id="next">▶</button>
+  <button id="prev" title="Previous page" aria-label="Previous page">◀</button>
+  <button id="next" title="Next page" aria-label="Next page">▶</button>
 </header>
 <main>
   <div id="stage"><div id="page"><svg id="svg"></svg></div></div>
   <aside>
     <div class="head"><span>Bubbles in reading order</span><span id="count"></span></div>
     <div id="list"></div>
-    <div class="foot"><span id="status">—</span><button class="primary" id="save" disabled>Save</button></div>
+    <div class="foot"><span id="status" role="status">—</span><button class="primary" id="save" disabled>Save</button></div>
   </aside>
 </main>
 <script>
@@ -81,6 +83,10 @@ $("page").prepend(pageImg);
 // `edits` counts the changes, `loads` the pages asked for: an answer that comes back after a newer
 // one is out of date.
 let project, index = 0, data = null, selected = null, dirty = false, edits = 0, loads = 0, saving = null, reading = null;
+// The version of the page the edits start from, and whether another one was saved since.
+let version = null, conflict = false;
+// `readings` tells a playback that was stopped, but still waits for its line, from the current one.
+let readings = 0;
 
 function setStatus(text, cls = "") { $("status").textContent = text; $("status").className = cls; }
 function markDirty() { dirty = true; edits++; $("save").disabled = false; setStatus("unsaved changes", "dirty"); }
@@ -96,15 +102,17 @@ async function load(i) {
   $("prev").disabled = index === 0;
   $("next").disabled = index === project.pages.length - 1;
   pageImg.src = `/pages/${encodeURIComponent(page.file)}`;
+  pageImg.alt = `Page ${index + 1}`;
   // The previous page's bubbles go now: edited meanwhile, they would be saved over this page's.
-  selected = data = null; draw("Loading…"); setStatus("loading…");
-  let answer = null, problem = "not analyzed yet: manga analyze " + project.name;
+  selected = data = version = null; conflict = false; draw("Loading…"); setStatus("loading…");
+  let answer = null, seen = null, problem = "not analyzed yet: manga analyze " + project.name;
   try {
     const res = await fetch(`/api/analysis/${index}`);
-    if (res.ok) answer = await res.json();
+    if (res.ok) { answer = await res.json(); seen = res.headers?.get("etag"); }
+    else if (res.status !== 404) problem = await res.text();
   } catch (e) { problem = `the reader does not answer: ${e.message}`; }
   if (turn !== loads) return false;
-  data = answer; draw();
+  data = answer; version = seen; draw();
   if (data) setStatus(`detector: ${data.detector || "?"}`); else setStatus(problem, "error");
   history.replaceState(null, "", `#${index + 1}`);
   return true;
@@ -137,6 +145,8 @@ function draw(empty = "No analysis for this page.") {
   $("count").textContent = `${n} read · ${data.texts.length - n} ignored`;
 }
 
+const escape = (text) => String(text).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
 function el(tag, attrs) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
 
 function item(t, i) {
@@ -146,52 +156,62 @@ function item(t, i) {
   div.innerHTML = `
     <div class="row">
       <span class="n">${i + 1}</span>
-      <input type="text" placeholder="speaker (empty = narrator)">
+      <input type="text" placeholder="speaker (empty = narrator)" aria-label="Speaker of bubble ${i + 1}">
       <label title="Read aloud and captioned"><input type="checkbox"> read</label>
     </div>
-    <textarea rows="2"></textarea>
+    <textarea rows="2" aria-label="Text of bubble ${i + 1}"></textarea>
     <div class="row" style="margin:6px 0 0">
-      <button data-a="up" title="Earlier">▲</button><button data-a="down" title="Later">▼</button>
-      <button data-a="play" title="Listen">🔊</button>
-      <span style="flex:1"></span><span style="color:var(--muted);font-size:12px">${t.id}</span>
+      <button data-a="up" title="Earlier" aria-label="Move bubble ${i + 1} earlier">▲</button><button data-a="down" title="Later" aria-label="Move bubble ${i + 1} later">▼</button>
+      <button data-a="play" title="Listen" aria-label="Listen to bubble ${i + 1}">🔊</button>
+      <span style="flex:1"></span><span style="color:var(--muted);font-size:12px">${escape(t.id)}</span>
     </div>`;
   const [speaker, essential] = div.querySelectorAll("input");
   const text = div.querySelector("textarea");
   speaker.value = t.speaker || ""; essential.checked = t.essential; text.value = t.text;
   speaker.oninput = () => { t.speaker = speaker.value.trim() || null; markDirty(); };
   text.oninput = () => { t.text = text.value; markDirty(); };
-  essential.onchange = () => { t.essential = essential.checked; markDirty(); draw(); };
+  essential.onchange = () => { t.essential = essential.checked; markDirty(); draw(); focusIn(i, "input", 1); };
   div.addEventListener("focusin", () => { if (selected !== i) { selected = i; highlight(); } });
   div.querySelectorAll("button").forEach((b) => b.onclick = () => {
     if (b.dataset.a === "play") return play(i);
     const j = b.dataset.a === "up" ? i - 1 : i + 1;
     if (j < 0 || j >= data.texts.length) return;
     [data.texts[i], data.texts[j]] = [data.texts[j], data.texts[i]];
-    selected = j; markDirty(); draw();
+    selected = j; markDirty(); draw(); focusIn(j, "button", b.dataset.a === "up" ? 0 : 1);
   });
   return div;
 }
 
+/** The list is drawn again after a change: the keyboard goes on from the same control. */
+function focusIn(i, tag, nth) { $("list").children[i].querySelectorAll(tag)[nth].focus(); }
+
 function highlight() {
-  document.querySelectorAll("svg .text").forEach((r, k) => r.classList.toggle("sel", k === selected));
+  document.querySelectorAll("svg .text").forEach((r, k) => { r.classList.toggle("sel", k === selected); r.classList.toggle("speaking", k === reading); });
   document.querySelectorAll(".item").forEach((d, k) => d.classList.toggle("sel", k === selected));
 }
 
 function select(i) {
   selected = i; highlight();
-  $(`item-${i}`).scrollIntoView({ block: "nearest", behavior: "smooth" });
+  $(`item-${i}`).scrollIntoView({ block: "nearest", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
-/** Whether everything is saved. One request at a time, so an older version never lands last. */
-function save() { return saving ??= put().finally(() => { saving = null; }); }
+/** Whether everything is saved. One request at a time, so an older version never lands last.
+ * `asked`: by the person, not by leaving the page. Only that replaces a version they were told about. */
+function save(asked = false) { return saving ??= put(asked).finally(() => { saving = null; }); }
 
-async function put() {
+async function put(asked) {
+  const conflictText = "not saved: this page was changed in another tab or by a command since you opened it. Save to replace that version with yours, or reload the page to see it";
+  if (dirty && conflict && !asked) { setStatus(conflictText, "error"); return false; }
   while (dirty) {
     const sent = edits;
     let problem = null;
     try {
-      const res = await fetch(`/api/analysis/${index}`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
-      if (!res.ok) problem = await res.text() || `error ${res.status}`;
+      const headers = { "content-type": "application/json" };
+      if (version && !conflict) headers["if-match"] = version;
+      const res = await fetch(`/api/analysis/${index}`, { method: "PUT", headers, body: JSON.stringify(data) });
+      if (res.status === 412) { conflict = true; setStatus(conflictText, "error"); return false; }
+      if (res.ok) { conflict = false; version = res.headers?.get("etag"); }
+      else problem = await res.text() || `error ${res.status}`;
     } catch (e) { problem = e.message; }
     if (problem !== null) { setStatus(`not saved: ${problem}. Your changes are still here, save again`, "error"); return false; }
     // An edit made while saving goes in another round.
@@ -213,43 +233,53 @@ function play(i) {
   });
 }
 
-function stopReading() { reading = null; if (audio) audio.pause(); $("read").textContent = "▶ Play"; }
+function stopReading() { reading = null; readings++; highlight(); if (audio) audio.pause(); $("read").textContent = "▶ Play"; }
 
 async function readPage() {
   if (reading !== null) return stopReading();
   if (!data) return;
   $("read").textContent = "■ Stop";
-  const start = index;
+  const run = ++readings;
   for (let i = 0; i < data.texts.length; i++) {
     if (!data.texts[i].essential) continue;
-    reading = i; draw(); select(i);
+    reading = i; select(i);
     await play(i);
-    if (reading === null || index !== start) return;
+    if (run !== readings) return;
   }
-  stopReading(); draw();
+  stopReading();
   if (index < project.pages.length - 1) { if (await load(index + 1)) readPage(); }
 }
 
 function step(delta) { load(index + delta); }
 
 document.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(); return; }
-  if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if ((e.metaKey || e.ctrlKey) && e.key === "s") { e.preventDefault(); save(true); return; }
+  // Alt+Left goes back in the browser's history, for example.
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const focused = document.activeElement.tagName;
+  if (["INPUT", "TEXTAREA"].includes(focused)) return;
   const rtl = project && project.direction === "rtl";
   if (e.key === "ArrowRight") step(rtl ? -1 : 1);
   if (e.key === "ArrowLeft") step(rtl ? 1 : -1);
   if (e.key === "o") { $("overlay").click(); }
-  if (e.key === " ") { e.preventDefault(); readPage(); }
+  // Space presses the button that has the focus.
+  if (e.key === " " && focused !== "BUTTON") { e.preventDefault(); readPage(); }
 });
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
-$("save").onclick = save;
+$("save").onclick = () => save(true);
 $("read").onclick = readPage;
 $("overlay").onchange = (e) => document.body.classList.toggle("no-overlay", !e.target.checked);
 window.addEventListener("beforeunload", (e) => { if (dirty) e.preventDefault(); });
 
 (async () => {
-  project = await (await fetch("/api/project")).json();
+  try {
+    project = await (await fetch("/api/project")).json();
+  } catch (e) {
+    $("title").textContent = "manga-anim reader";
+    setStatus(`the reader does not answer: ${e.message}. Is manga read still running?`, "error");
+    return;
+  }
   $("title").textContent = project.title;
   document.title = `${project.title} — reader`;
   await load((parseInt(location.hash.slice(1)) || 1) - 1);

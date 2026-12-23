@@ -5,7 +5,7 @@ CLI that turns manga pages into a voiced reading video or a full anime episode, 
 through [OpenRouter](#generation-backends) or [other providers](#other-providers-through-llm-connect)
 instead of local models.
 
-**[See what it does, with real examples](https://maxgfr.github.io/manga-anim/)**
+**[See what it does, with real examples](https://manga-anim.maxgfr.fr/)**
 
 - **Reading video**: panel and speech bubble detection, multilingual OCR, a synthetic voice per
   character. By default the full-width page scrolls from panel to panel as the text is read

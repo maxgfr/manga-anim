@@ -201,6 +201,54 @@ fn a_chapter_is_only_replaced_by_one_that_opens() {
 }
 
 #[test]
+fn a_book_without_a_number_does_not_replace_another() {
+    let env = Env::new();
+    let first = env.pages("Prologue", 3);
+    env.ok(&["import", first.to_str().unwrap(), "--title", "t"]);
+    let second = env.pages("Epilogue", 1);
+    let err = env.fails(&["import", second.to_str().unwrap(), "--title", "t"]);
+    assert!(err.contains("Epilogue") && err.contains("--chapter"), "{err}");
+    assert_eq!(names(&env.library("t/1")).len(), 3);
+    env.ok(&["import", second.to_str().unwrap(), "--title", "t", "--chapter", "2"]);
+    assert_eq!(names(&env.library("t")), ["1", "2"]);
+}
+
+/// An EPUB of one page per entry of `images`: (name in the archive, link written in the page).
+fn epub(path: &Path, images: &[(&str, &str)]) {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    let mut add = |name: &str, body: &[u8]| {
+        zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(body).unwrap();
+    };
+    let mut manifest = String::new();
+    let mut spine = String::new();
+    for (i, (name, link)) in images.iter().enumerate() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        // Each page has its own width, to recognize it once renamed.
+        image::RgbImage::new(10 + i as u32, 8).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        add(&format!("OEBPS/{name}"), png.get_ref());
+        add(&format!("OEBPS/text {i}.xhtml"), format!(r#"<html><body><img src="{link}"/></body></html>"#).as_bytes());
+        manifest += &format!(r#"<item id="p{i}" href="text%20{i}.xhtml"/>"#);
+        spine += &format!(r#"<itemref idref="p{i}"/>"#);
+    }
+    add("META-INF/container.xml", br#"<container><rootfile full-path="OEBPS/content.opf"/></container>"#);
+    add("OEBPS/content.opf", format!("<package><manifest>{manifest}</manifest><spine>{spine}</spine></package>").as_bytes());
+    zip.finish().unwrap();
+}
+
+#[test]
+fn epub_pages_with_spaces_and_accents_are_all_imported_in_order() {
+    let env = Env::new();
+    let book = env.dir.path().join("book.epub");
+    // By name alone, the last page would come first.
+    epub(&book, &[("img/z page.png", "img/z%20page.png"), ("img/b&c.png", "img/b&amp;c.png"), ("img/a é.png", "img/a%20%C3%A9.png")]);
+    env.ok(&["import", book.to_str().unwrap(), "--title", "t", "--chapter", "1"]);
+    let widths: Vec<u32> = names(&env.library("t/1")).iter().map(|n| image::image_dimensions(env.library("t/1").join(n)).unwrap().0).collect();
+    assert_eq!(widths, [10, 11, 12]);
+}
+
+#[test]
 fn analyze_names_an_unreadable_page_before_starting() {
     let env = Env::new();
     let dir = env.pages("pages", 2);

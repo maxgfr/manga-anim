@@ -120,12 +120,27 @@ pub fn import(src: &Path, title: &str, chapter: Option<f64>) -> Result<Vec<(f64,
     }
     let found = find_chapters(src, chapter)?;
     for (i, (n, path)) in found.iter().enumerate() {
+        // Without a number in the name it is only a guess: not enough to replace what is there.
+        if chapter.is_none() && !has_number(path) && chapter_dir(title, *n).exists() {
+            bail!(
+                "no chapter number in \"{}\", and chapter {} of {} is already in the library: say which chapter it is with --chapter (the same number replaces it)",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                chapter_dir_name(*n),
+                slugify(title)
+            );
+        }
         // The second one would silently replace the first.
         if let Some((_, first)) = found[..i].iter().find(|(m, _)| m == n) {
             bail!("several entries are chapter {}: \"{}\" and \"{}\". Rename them or import them one by one with --chapter", chapter_dir_name(*n), first.display(), path.display());
         }
     }
     found.into_iter().map(|(n, path)| Ok((n, import_chapter(&path, title, n)?))).collect()
+}
+
+/// Whether the name of a file or folder says which chapter it is.
+fn has_number(path: &Path) -> bool {
+    let name = if path.is_dir() { path.file_name() } else { path.file_stem() };
+    name.is_some_and(|n| guess_chapter(&n.to_string_lossy()).is_some())
 }
 
 /// The chapters of a file or folder: their numbers, and the archive or folder of images of each.
@@ -248,12 +263,12 @@ fn epub_image_order(archive: &mut zip::ZipArchive<fs::File>) -> Option<Vec<Strin
     let mut images = Vec::new();
     for itemref in opf.split("<itemref ").skip(1) {
         let href = manifest.get(&attr_after(itemref, "idref=")?)?;
-        let doc_path = join_zip_path(base, href);
+        let doc_path = find_entry(archive, base, href);
         let doc = read_entry(archive, &doc_path)?;
         let doc_base = Path::new(&doc_path).parent().unwrap_or(Path::new("")).to_path_buf();
         for tag in doc.split("<img").skip(1).chain(doc.split("<image").skip(1)) {
             if let Some(src) = attr_after(tag, "src=").or_else(|| attr_after(tag, "xlink:href=")).or_else(|| attr_after(tag, "href=")) {
-                images.push(join_zip_path(&doc_base, &src));
+                images.push(find_entry(archive, &doc_base, &src));
             }
         }
     }
@@ -287,6 +302,25 @@ fn join_zip_path(base: &Path, href: &str) -> String {
     parts.join("/")
 }
 
+/// The archive entry a link of an EPUB points to. Links are URLs inside XML: `page 1&2.jpg` is
+/// written `page%201&amp;2.jpg`. Some archives name their entries that way too, so as is first.
+fn find_entry(archive: &mut zip::ZipArchive<fs::File>, base: &Path, href: &str) -> String {
+    let raw = join_zip_path(base, href);
+    if archive.by_name(&raw).is_ok() { raw } else { percent_decode(&raw.replace("&amp;", "&")) }
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let code = (bytes[i] == b'%').then(|| s.get(i + 1..i + 3)).flatten().and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(code.unwrap_or(bytes[i]));
+        i += if code.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn import_zip(src: &Path, title: &str, n: f64) -> Result<usize> {
     let mut archive = zip::ZipArchive::new(fs::File::open(src)?).with_context(|| format!("unreadable archive: {}", src.display()))?;
     let mut names: Vec<String> = (0..archive.len())
@@ -294,11 +328,14 @@ fn import_zip(src: &Path, title: &str, n: f64) -> Result<usize> {
         .filter(|n| is_image(Path::new(n)) && !n.starts_with("__MACOSX"))
         .collect();
     let is_epub = src.extension().is_some_and(|e| e.eq_ignore_ascii_case("epub"));
+    names.sort_by_key(|n| natural_key(n));
     if let Some(order) = is_epub.then(|| epub_image_order(&mut archive)).flatten() {
-        names = order.into_iter().filter(|n| names.contains(n)).collect();
-        names.dedup();
-    } else {
-        names.sort_by_key(|n| natural_key(n));
+        let mut order: Vec<String> = order.into_iter().filter(|n| names.contains(n)).collect();
+        order.dedup();
+        // Pages whose links lead nowhere are still pages.
+        if !order.is_empty() {
+            names = order;
+        }
     }
     if names.is_empty() {
         bail!("no images in {}", src.display());
@@ -412,6 +449,9 @@ mod tests {
     #[test]
     fn zip_paths() {
         assert_eq!(join_zip_path(Path::new("OEBPS/text"), "../images/p1.jpg"), "OEBPS/images/p1.jpg");
+        assert_eq!(percent_decode("a%20b/%C3%A9.jpg"), "a b/é.jpg");
+        assert_eq!(percent_decode("100%.jpg"), "100%.jpg");
+        assert_eq!(percent_decode("%é%4"), "%é%4");
         assert_eq!(attr_after(r#"<rootfile full-path="OEBPS/content.opf" />"#, "full-path="), Some("OEBPS/content.opf".into()));
     }
 }

@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use crate::analysis::{BBox, PageAnalysis, Panel, TextBox};
 use crate::backend::Backend;
 use crate::captions::wrap;
-use crate::home::{caption_font, data_dir, slugify};
+use crate::home::{caption_font, data_dir, slugify, unique_slug, write_atomic};
 use crate::project::{Direction, PageRef, Project, ProjectConfig};
 use crate::{characters, connect, worker};
 
@@ -437,8 +437,9 @@ pub fn new(name: &str, source: &Project, lang: Option<String>, direction: Option
     ensure!(root.join("refs").exists() || !root.join("project.toml").exists(), "project {} already exists and is not a spin-off: pick another name", slugify(name));
     fs::create_dir_all(root.join("refs"))?;
     let mut cast = BTreeMap::new();
+    let mut files = Vec::new();
     let mut add = |name: String, src: &Path| -> Result<()> {
-        let file = format!("refs/{}.png", slugify(&name));
+        let file = format!("refs/{}.png", unique_slug(&name, &mut files));
         image::open(src).with_context(|| format!("unreadable image: {}", src.display()))?.save(root.join(&file))?;
         cast.insert(name, Character { refs: vec![file], look: String::new() });
         Ok(())
@@ -564,6 +565,21 @@ pub(crate) fn draw_items(root: &Path, backend: &Backend, items: Vec<DrawItem>) -
     }
 }
 
+/// `panels/index.json`: what each panel shows → its last drawing, whichever model made it.
+type Drawings = BTreeMap<String, String>;
+
+/// One hash for the analysis of every page, to tell whether it was edited since it was written.
+fn analysis_digest(dir: &Path) -> Result<String> {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    let mut h = Sha256::new();
+    for file in files {
+        h.update(file.file_name().unwrap_or_default().to_string_lossy().as_bytes());
+        h.update(fs::read(&file)?);
+    }
+    Ok(hex::encode(h.finalize()))
+}
+
 /// Draws the missing panels (content-addressed cache in `panels/`), composes the pages,
 /// writes `pages/`, `analysis/` and `project.toml`. Returns the project and the number of gray panels.
 pub fn build(name: &str, opts: &BuildOptions) -> Result<(Project, usize)> {
@@ -572,8 +588,11 @@ pub fn build(name: &str, opts: &BuildOptions) -> Result<(Project, usize)> {
     if let Some(p) = opts.pages.iter().find(|p| **p == 0 || **p > story.pages.len()) {
         bail!("no page {p}: the story has {} pages", story.pages.len());
     }
+    let index_path = root.join("panels/index.json");
+    let mut drawings: Drawings = fs::read_to_string(&index_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let mut plans = Vec::new();
     let mut items = Vec::new();
+    let mut panels = Vec::new();
     for (i, page) in story.pages.iter().enumerate() {
         let rects = layout(page, story.direction);
         let mut files = Vec::new();
@@ -584,11 +603,24 @@ pub fn build(name: &str, opts: &BuildOptions) -> Result<(Project, usize)> {
             let (width, height) = draw_size(rect);
             let mut h = Sha256::new();
             h.update(panel_params(&prompt, width, height, panel.seed, opts.steps, &opts.backend));
+            // The same panel, without who draws it.
+            let mut content = Sha256::new();
+            content.update(format!("{prompt}|{width}x{height}|{}", panel.seed));
             for (_, r) in &refs {
-                h.update(fs::read(r).with_context(|| format!("{id}: reference not found: {}", r.display()))?);
+                let bytes = fs::read(r).with_context(|| format!("{id}: reference not found: {}", r.display()))?;
+                h.update(&bytes);
+                content.update(&bytes);
             }
-            let out = root.join(format!("panels/{}.png", &hex::encode(h.finalize())[..16]));
-            if opts.draw && !out.exists() && (opts.pages.is_empty() || opts.pages.contains(&(i + 1))) {
+            let content = hex::encode(content.finalize())[..16].to_string();
+            let mut out = root.join(format!("panels/{}.png", &hex::encode(h.finalize())[..16]));
+            let wanted = opts.draw && (opts.pages.is_empty() || opts.pages.contains(&(i + 1)));
+            // A page left as it is keeps its last drawing, whichever model made it.
+            if !wanted
+                && let Some(drawn) = drawings.get(&content).map(|f| root.join("panels").join(f)).filter(|p| p.exists())
+            {
+                out = drawn;
+            }
+            if wanted && !out.exists() {
                 items.push(DrawItem {
                     id,
                     prompt,
@@ -600,31 +632,45 @@ pub fn build(name: &str, opts: &BuildOptions) -> Result<(Project, usize)> {
                     out: out.to_string_lossy().into(),
                 });
             }
-            files.push(out);
+            files.push(out.clone());
+            panels.push((content, out));
         }
         plans.push((rects, files));
     }
     if !items.is_empty() {
         draw_items(&root, &opts.backend, items)?;
     }
-
-    // Pages and their analysis derive entirely from the story: rewrite them.
-    let font = load_font()?;
-    for dir in ["pages", "analysis"] {
-        if root.join(dir).exists() {
-            fs::remove_dir_all(root.join(dir))?;
+    for (content, file) in panels {
+        if file.exists() {
+            drawings.insert(content, file.file_name().unwrap_or_default().to_string_lossy().into());
         }
-        fs::create_dir_all(root.join(dir))?;
+    }
+    if !drawings.is_empty() {
+        write_atomic(&index_path, serde_json::to_string_pretty(&drawings)?)?;
+    }
+
+    // Pages and their analysis derive entirely from the story: rewrite them, but only once all of
+    // them are composed. A damaged panel must not cost the pages that are there.
+    let font = load_font()?;
+    let next = root.join("work/build");
+    if next.exists() {
+        fs::remove_dir_all(&next)?;
+    }
+    for dir in ["pages", "analysis"] {
+        fs::create_dir_all(next.join(dir))?;
     }
     let mut pages = Vec::new();
     let mut pending = 0;
     for (i, (page, (rects, files))) in story.pages.iter().zip(plans).enumerate() {
-        let images: Vec<Option<DynamicImage>> = files.iter().map(|f| f.exists().then(|| image::open(f)).transpose()).collect::<Result<_, _>>()?;
+        let images: Vec<Option<DynamicImage>> = files
+            .iter()
+            .map(|f| f.exists().then(|| image::open(f).with_context(|| format!("unreadable panel: {} (delete it to draw it again)", f.display()))).transpose())
+            .collect::<Result<_>>()?;
         pending += images.iter().filter(|img| img.is_none()).count();
         let file = format!("{:04}.png", i + 1);
         let (canvas, analysis) = compose(page, &rects, &images, story.direction, &file, &font);
-        canvas.save(root.join("pages").join(&file))?;
-        analysis.save(&root.join("analysis").join(format!("{:04}.json", i + 1)))?;
+        canvas.save(next.join("pages").join(&file))?;
+        analysis.save(&next.join("analysis").join(format!("{:04}.json", i + 1)))?;
         pages.push(PageRef { file, chapter: 1.0, page: i + 1 });
     }
     let project = Project {
@@ -639,6 +685,19 @@ pub fn build(name: &str, opts: &BuildOptions) -> Result<(Project, usize)> {
         },
         root,
     };
+    // Corrections made in the reader belong in story.json, but they are not ours to throw away.
+    let digest_path = project.path("work/analysis.sha256");
+    let current = project.path("analysis");
+    if current.exists() && fs::read_to_string(&digest_path).ok() != Some(analysis_digest(&current)?) {
+        project.keep_previous("analysis")?;
+    }
+    for dir in ["pages", "analysis"] {
+        if project.path(dir).exists() {
+            fs::remove_dir_all(project.path(dir))?;
+        }
+        fs::rename(next.join(dir), project.path(dir))?;
+    }
+    fs::write(&digest_path, analysis_digest(&current)?)?;
     project.save()?;
     if !project.path("cast.toml").exists() {
         fs::write(project.path("cast.toml"), crate::voice::default_cast(&story.lang))?;

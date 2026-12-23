@@ -126,6 +126,14 @@ pub fn slugify(s: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// `slugify`, with a number when `taken` already has that name: `Ann` and `Ann!` are two characters.
+pub fn unique_slug(s: &str, taken: &mut Vec<String>) -> String {
+    let base = Some(slugify(s)).filter(|b| !b.is_empty()).unwrap_or_else(|| "unnamed".into());
+    let name = std::iter::once(base.clone()).chain((2..).map(|i| format!("{base}-{i}"))).find(|n| !taken.contains(n)).unwrap();
+    taken.push(name.clone());
+    name
+}
+
 /// "Natural" sort: `page2` before `page10`.
 pub fn natural_key(s: &str) -> Vec<(u8, u64, String)> {
     let mut key = Vec::new();

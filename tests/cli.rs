@@ -622,6 +622,64 @@ fn story_new_does_not_take_over_a_regular_project() {
     assert!(!env.project("other/story.json").exists());
 }
 
+/// A spin-off `spin` of three panels, drawn by a fake OpenRouter model.
+fn drawn_story() -> Env {
+    let env = Env::new();
+    env.with_project("src");
+    env.ok(&["story", "new", "spin", "--from", "src"]);
+    env.fake_workers("{}");
+    let out = env.ok(&["story", "build", "spin", "--backend", "openrouter", "--model", "a/b"]);
+    assert!(!out.contains("not drawn yet"), "{out}");
+    env
+}
+
+#[test]
+fn recomposing_a_story_keeps_the_panels_of_another_model() {
+    let env = drawn_story();
+    let page = fs::read(env.project("spin/pages/0001.png")).unwrap();
+    let out = env.ok(&["story", "build", "spin", "--no-draw"]);
+    assert!(!out.contains("not drawn yet"), "drawn panels turned gray: {out}");
+    assert_eq!(fs::read(env.project("spin/pages/0001.png")).unwrap(), page);
+}
+
+#[test]
+fn story_build_keeps_corrections_aside() {
+    let env = drawn_story();
+    env.ok(&["story", "build", "spin", "--no-draw"]);
+    assert!(!env.project("spin/previous").exists(), "nothing was corrected yet");
+    let path = env.project("spin/analysis/0001.json");
+    let corrected = fs::read_to_string(&path).unwrap().replace("\"…\"", "\"Corrected\"");
+    fs::write(&path, &corrected).unwrap();
+    let out = env.ok(&["story", "build", "spin", "--no-draw"]);
+    assert!(out.contains("previous/analysis-1"), "{out}");
+    assert_eq!(fs::read_to_string(env.project("spin/previous/analysis-1/0001.json")).unwrap(), corrected);
+}
+
+#[test]
+fn a_damaged_panel_does_not_cost_the_pages() {
+    let env = drawn_story();
+    for panel in names(&env.project("spin/panels")).iter().filter(|n| n.ends_with(".png")) {
+        fs::write(env.project("spin/panels").join(panel), b"cut short").unwrap();
+    }
+    let err = env.fails(&["story", "build", "spin", "--backend", "openrouter", "--model", "a/b"]);
+    assert!(err.contains("unreadable panel"), "{err}");
+    assert_eq!(names(&env.project("spin/pages")), ["0001.png"]);
+    assert_eq!(names(&env.project("spin/analysis")), ["0001.json"]);
+}
+
+#[test]
+fn characters_with_similar_names_keep_their_own_portrait() {
+    let env = Env::new();
+    env.with_project("src");
+    fs::create_dir_all(env.project("src/characters")).unwrap();
+    for (i, name) in ["Ann", "Ann!"].iter().enumerate() {
+        image::RgbImage::new(10 + i as u32, 8).save(env.project(&format!("src/characters/{name}.png"))).unwrap();
+    }
+    env.ok(&["story", "new", "spin", "--from", "src"]);
+    let widths: Vec<u32> = names(&env.project("spin/refs")).iter().map(|n| image::image_dimensions(env.project("spin/refs").join(n)).unwrap().0).collect();
+    assert_eq!(widths.len(), 2, "one portrait replaced the other");
+}
+
 #[test]
 fn story_name_without_letters_is_refused() {
     let env = Env::new();

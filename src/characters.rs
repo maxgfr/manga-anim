@@ -13,7 +13,7 @@ use image::DynamicImage;
 use serde::{Deserialize, Serialize};
 
 use crate::analysis::{BBox, PageAnalysis, area};
-use crate::home::{is_image, slugify};
+use crate::home::{is_image, unique_slug};
 use crate::project::Project;
 use crate::render::crop_panel;
 
@@ -59,10 +59,11 @@ pub fn run(project: &Project, per_character: usize) -> Result<Vec<Found>> {
     }
     let mut pages: BTreeMap<usize, DynamicImage> = BTreeMap::new();
     let mut found = Vec::new();
+    let mut folders = Vec::new();
     for (label, mut list) in boxes {
         let appearances = list.len();
         list.sort_by(|a, b| area(&b.1).total_cmp(&area(&a.1)));
-        let sub = format!("characters/found/{}", slugify(&label));
+        let sub = format!("characters/found/{}", unique_slug(&label, &mut folders));
         fs::create_dir_all(project.path(&sub))?;
         let mut crops = Vec::new();
         for (n, (page, bbox)) in list.into_iter().take(per_character).enumerate() {

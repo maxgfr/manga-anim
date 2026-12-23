@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>manga-anim: turn manga pages into voiced video and anime</title>
 <meta name="description" content="A command-line tool that finds panels and speech bubbles, reads the text, voices each character and cuts it all into a reading video or a full anime episode.">
+<meta name="theme-color" content="#15173a">
+<link rel="canonical" href="https://maxgfr.github.io/manga-anim/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2315173a'/%3E%3Cpath d='M5 5h12v10H5zM19 5h8v10h-8zM5 17h8v10H5z' fill='%23f7f7fc'/%3E%3Cpath d='M15 17h12v10H15z' fill='%23f5b83d'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://maxgfr.github.io/manga-anim/">
+<meta property="og:title" content="manga-anim: turn manga pages into voiced video and anime">
+<meta property="og:description" content="Finds panels and speech bubbles, reads the text, voices each character and cuts it all into a reading video or a full anime episode.">
+<meta property="og:image" content="https://maxgfr.github.io/manga-anim/assets/poster-anime.jpg">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 @font-face { font-family: "Dela Gothic One"; src: url(assets/dela-gothic-one.woff2) format("woff2"); font-display: swap; }
 @font-face { font-family: "Zen Kaku"; font-weight: 400; src: url(assets/zen-kaku-400.woff2) format("woff2"); font-display: swap; }
@@ -115,7 +124,7 @@ td code, p code, li code { color: var(--lantern); font-size: .92em; }
       <h1>Manga pages in. Voiced video&nbsp;out.</h1>
       <p>A command-line tool that finds the panels and speech bubbles, reads the text, voices the characters and cuts a reading video or a full anime episode. Run it on Apple Silicon, or use your own API keys.</p>
       <div class="actions">
-        <button class="btn" id="sound" type="button" aria-pressed="false">
+        <button class="btn" id="sound" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h4l5 4v-13l-5 4H4Z"/><path d="M17 9a4.2 4.2 0 0 1 0 6"/></svg>
           <span>Play with sound</span>
         </button>
@@ -125,14 +134,14 @@ td code, p code, li code { color: var(--lantern); font-size: .92em; }
       </div>
     </div>
     <div class="frame screen">
-      <video id="film" src="assets/bj-scroll.mp4" poster="assets/poster-scroll.jpg" muted loop playsinline controls preload="auto" aria-label="Demo video: pages from Give My Regards to Black Jack by Shuho Sato, voiced and cut by manga-anim"></video>
+      <video id="film" src="assets/bj-scroll.mp4" poster="assets/poster-scroll.jpg" muted loop playsinline controls preload="metadata" aria-label="Demo video: pages from Give My Regards to Black Jack by Shuho Sato, voiced and cut by manga-anim"></video>
     </div>
     <div class="frame source" aria-hidden="true">
       <img id="sheet" alt="" src="assets/0001.jpg" width="1414" height="2000">
       <svg id="overlay" preserveAspectRatio="none"></svg>
     </div>
   </div>
-  <ol class="track" id="track" aria-label="Lines on this page. Choose one to jump to it."></ol>
+  <ol class="track" id="track" tabindex="-1" aria-label="Lines on this page. Choose one to jump to it."></ol>
   <p class="credit">Demo pages: <em>Give My Regards to Black Jack</em> by SHUHO SATO, used under the <a href="https://densho810.com/free/">author's free-use terms</a>.</p>
 
   <section id="anime">
@@ -153,7 +162,7 @@ manga anime bj --backend openrouter \
 <span class="c"># check the images before paying for clips</span>
 manga anime bj … --keyframes-only
 
-<span class="c"># the episode, refused above 14 s of video</span>
+<span class="c"># the episode, refused above 18 s of video</span>
 manga anime bj … --key-shots-only --max-seconds 18</pre>
       <table>
         <thead><tr><th scope="col">This demo</th><th scope="col">Cost</th></tr></thead>
@@ -289,7 +298,7 @@ Director: "This will be your first time on duty... well..."</pre>
       <p>Crops from the source pages go in as character references. You write story.json, FLUX 3 draws each panel and the tool letters the bubbles. These four panels cost about $0.10 through OpenRouter.</p>
       <p><code>manga story build spin --backend openrouter --model black-forest-labs/flux-3-image</code></p>
     </div>
-    <img class="shot" src="assets/spin-page.jpg" alt="A generated four-panel manga page in which the young doctor's day off is interrupted by the hospital director" loading="lazy">
+    <img class="shot" src="assets/spin-page.jpg" width="1000" height="1414" alt="A generated four-panel manga page in which the young doctor's day off is interrupted by the hospital director" loading="lazy">
   </section>
 
   <section class="styles">
@@ -429,14 +438,14 @@ episode with voices. Keep it under $4.</pre>
     return node;
   };
 
-  // Preload both pages so the swap never flashes.
-  Object.values(demo.pages).forEach(p => { new Image().src = p.src; });
-
   const lines = demo.shots.flatMap(s => s.lines.map(l => ({ ...l, at: s.start + l.start, page: s.page })));
   let buttons = new Map();
 
   function drawTrack(key) {
+    // The video turns the page by itself: the keyboard stays in the list instead of going back to the top.
+    const inside = track.contains(document.activeElement);
     track.textContent = "";
+    if (inside) track.focus({ preventScroll: true });
     buttons = new Map();
     lines.filter(l => l.page === key).forEach(l => {
       const li = document.createElement("li");
@@ -464,6 +473,9 @@ episode with voices. Keep it under $4.</pre>
     activeLine = null;
     const p = demo.pages[key];
     sheet.src = p.src;
+    // Only the next page is loaded ahead: the swap never flashes, and nobody downloads all of them at once.
+    const keys = Object.keys(demo.pages);
+    new Image().src = demo.pages[keys[(keys.indexOf(key) + 1) % keys.length]].src;
     overlay.setAttribute("viewBox", `0 0 ${p.w} ${p.h}`);
     overlay.textContent = "";
     boxes = new Map();
@@ -491,12 +503,16 @@ episode with voices. Keep it under $4.</pre>
     const line = shot.lines.find(l => local >= l.start && local < l.start + l.duration + .3);
     const id = line ? line.id : null;
     if (id !== activeLine) {
-      if (activeLine) buttons.get(activeLine)?.classList.remove("on");
+      if (activeLine) {
+        buttons.get(activeLine)?.classList.remove("on");
+        buttons.get(activeLine)?.removeAttribute("aria-current");
+      }
       if (activeBox) activeBox.classList.remove("on");
       activeLine = id;
       activeBox = id ? boxes.get(id) : null;
       if (id) {
         buttons.get(id)?.classList.add("on");
+        buttons.get(id)?.setAttribute("aria-current", "true");
         activeBox?.classList.add("on");
       }
     }
@@ -512,7 +528,6 @@ episode with voices. Keep it under $4.</pre>
   function label() {
     const on = !film.muted && !film.paused;
     sound.querySelector("span").textContent = on ? "Mute" : "Play with sound";
-    sound.setAttribute("aria-pressed", String(on));
   }
   sound.addEventListener("click", () => {
     if (!film.muted && !film.paused) { film.muted = true; }

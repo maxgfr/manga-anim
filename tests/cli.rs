@@ -603,6 +603,89 @@ echo '{{"{line}": 1.5}}' > "$(grep -o '"results": "[^"]*"' "$job" | cut -d'"' -f
 }
 
 #[test]
+fn a_failed_render_keeps_the_previous_video() {
+    let env = analyzed_project();
+    env.ok(&["timeline", "p"]);
+    // Shots render, but putting them together stops halfway.
+    env.fake_tool("ffmpeg", "for out; do :; done\necho cut > \"$out\"\ncase \"$*\" in *concat*) exit 1;; esac");
+    fs::create_dir_all(env.project("p/out")).unwrap();
+    fs::write(env.project("p/out/p.mp4"), "previous video").unwrap();
+    let err = env.fails(&["render", "p"]);
+    assert!(err.contains("p.mp4"), "{err}");
+    assert_eq!(fs::read_to_string(env.project("p/out/p.mp4")).unwrap(), "previous video");
+    assert_eq!(names(&env.project("p/out")), ["p.mp4"]);
+}
+
+#[test]
+fn an_unusable_out_is_refused_before_any_work() {
+    let env = analyzed_project();
+    env.ok(&["timeline", "p"]);
+    env.fake_tool("ffmpeg", "exit 1");
+    let folder = env.dir.path().to_str().unwrap();
+    for (out, why) in [(folder, "is a folder"), ("video", "no extension")] {
+        for command in [vec!["render", "p"], vec!["anime", "p", "--dry-run", "--backend", "openrouter", "--image-model", "a/i", "--video-model", "a/v"]] {
+            let err = env.fails(&[command, vec!["--out", out]].concat());
+            assert!(err.contains(why), "{err}");
+        }
+    }
+}
+
+/// The binary in a prefix, as Homebrew installs it. Its data is in `env.home`.
+fn installed(env: &Env) -> impl Fn(&[&str]) -> Output {
+    let prefix = env.dir.path().join("prefix");
+    fs::create_dir_all(prefix.join("bin")).unwrap();
+    fs::create_dir_all(prefix.join("share/manga-anim/workers")).unwrap();
+    fs::write(prefix.join("share/manga-anim/workers/pyproject.toml"), "").unwrap();
+    let bin = prefix.join("bin/manga");
+    fs::copy(env!("CARGO_BIN_EXE_manga"), &bin).unwrap();
+    let (user, data) = (env.dir.path().join("user"), env.home.clone());
+    // HOME too: nothing of the person running the tests is looked at.
+    move |args| Command::new(&bin).args(args).env("HOME", &user).env("MANGA_HOME", &data).output().unwrap()
+}
+
+#[test]
+fn an_installed_app_that_used_a_provider_can_be_uninstalled() {
+    let env = Env::new();
+    let manga = installed(&env);
+    fs::create_dir_all(env.home.join("projects")).unwrap();
+    fs::create_dir_all(env.home.join("connect")).unwrap();
+    let out = manga(&["uninstall", "--yes"]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!env.home.exists());
+}
+
+#[test]
+fn a_refused_uninstall_removes_nothing() {
+    let env = Env::new();
+    let manga = installed(&env);
+    fs::create_dir_all(env.home.join("holiday photos")).unwrap();
+    let link = env.dir.path().join("user/.claude/skills/manga");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(env.dir.path().canonicalize().unwrap().join("prefix/share/manga-anim/skills/manga"), &link).unwrap();
+    let out = manga(&["uninstall", "--yes"]);
+    assert!(!out.status.success() && text(&out).contains("holiday photos"), "{}", text(&out));
+    assert!(fs::read_link(&link).is_ok(), "the skill is gone although nothing was to be removed");
+}
+
+#[test]
+fn uninstall_names_the_data_it_leaves() {
+    let env = Env::new();
+    env.with_project("p");
+    let out = env.ok(&["uninstall"]);
+    assert!(out.contains("to keep:") && out.contains(env.home.to_str().unwrap()), "{out}");
+}
+
+#[test]
+fn doctor_gives_commands_for_the_venv_in_use() {
+    let env = Env::new();
+    let out = text(&installed(&env)(&["doctor"]));
+    let commands: Vec<&str> = out.lines().filter(|l| l.contains("uv sync")).collect();
+    assert_eq!(commands.len(), 3, "{out}");
+    let venv = env.home.join("venv").display().to_string();
+    assert!(commands.iter().all(|c| c.contains(&venv)), "{out}");
+}
+
+#[test]
 fn a_mistake_in_the_voices_names_the_file() {
     let env = analyzed_project();
     for cast in ["narrator = ", "narrator = \"af_heart@fast\"\npool = []"] {

@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 
+use crate::worker::sync_command;
 use crate::{animate, backend, catalog, connect, story};
 use crate::home::{app_dir, cache_dir, caption_font, data_dir, venv_dir, workers_dir};
 
@@ -50,7 +51,7 @@ pub fn run() {
         None => line(false, "uv", "brew install uv"),
     }
     let venv = venv_dir();
-    let sync = format!("UV_PROJECT_ENVIRONMENT=\"{}\" uv sync --project \"{}\" --extra ja", venv.display(), workers_dir().display());
+    let sync = sync_command(&["ja"]);
     line(venv.exists(), "Python workers", if venv.exists() { "ready" } else { &sync });
     let font = caption_font();
     line(font.exists(), "caption font", &font.display().to_string());
@@ -62,13 +63,13 @@ pub fn run() {
     line(hf_cached("ragavsachdeva/magiv2"), "Magi v2 (analysis)", "downloaded on first `manga analyze` (~2 GB)");
     line(hf_cached("mlx-community/Kokoro-82M-bf16"), "Kokoro (voice)", "downloaded on first `manga voice` (~350 MB)");
     let manga_ocr = venv.join("lib/python3.12/site-packages/manga_ocr").exists();
-    line(manga_ocr, "manga-ocr (Japanese)", if manga_ocr { "installed" } else { "optional: cd workers && uv sync --extra ja (add --extra animate if you use Wan: sync removes extras it is not given)" });
+    line(manga_ocr, "manga-ocr (Japanese)", &if manga_ocr { "installed".to_string() } else { format!("optional: {sync} (add --extra animate if you use Wan: sync removes extras it is not given)") });
     let wan = animate::model_dir();
     let wan_ok = wan.join("config.json").exists();
     line(
         wan_ok,
         "Wan2.2 (animation)",
-        if wan_ok { "installed" } else { "optional: cd workers && uv sync --extra ja --extra animate (without ja, sync removes it), then manga models install wan (~34 GB)" },
+        &if wan_ok { "installed".to_string() } else { format!("optional: {} (without ja, sync removes it), then manga models install wan (~34 GB)", sync_command(&["ja", "animate"])) },
     );
     let flux = story::model_dir().exists();
     line(flux, "FLUX.2 klein (drawing)", if flux { "installed" } else { "optional, for manga story: manga models install flux2 (~15 GB, ~5 GB kept)" });

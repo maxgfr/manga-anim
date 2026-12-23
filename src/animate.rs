@@ -255,9 +255,10 @@ pub fn ensure_clips(project: &Project, shots: &[&Shot], settings: &Settings) -> 
     let model = model_dir();
     if settings.backend.is_local() && !model.join("config.json").exists() {
         bail!(
-            "animation model missing ({}). Run `uv sync --extra ja --extra animate` in the workers folder, then \
+            "animation model missing ({}). Run `{}`, then \
              `manga models install wan` (~34 GB to download), or render in motion mode with --no-animate",
-            model.display()
+            model.display(),
+            worker::sync_command(&["ja", "animate"])
         );
     }
     let (items, clips) = plan_clips(project, shots, settings, true)?;

@@ -57,6 +57,13 @@ impl Env {
     }
 }
 
+/// The command that sets up the Python workers with these extras. It names their venv: once
+/// installed, that is not the one `uv sync` would create in the workers folder.
+pub fn sync_command(extras: &[&str]) -> String {
+    let extras: String = extras.iter().map(|e| format!(" --extra {e}")).collect();
+    format!("UV_PROJECT_ENVIRONMENT=\"{}\" uv sync --project \"{}\"{extras}", venv_dir().display(), workers_dir().display())
+}
+
 pub fn run(task: &str, job: &impl Serialize, job_path: &Path) -> Result<()> {
     run_in(Env::Main, task, job, job_path)
 }

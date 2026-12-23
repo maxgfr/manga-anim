@@ -22,7 +22,7 @@ def install_wan(job: dict) -> None:
         if e.name is None or not e.name.startswith("mlx_video"):
             raise
         raise SystemExit(
-            "mlx-video is not installed: run `uv sync --extra ja --extra animate` in the workers folder, then rerun this command "
+            f'mlx-video is not installed: run `UV_PROJECT_ENVIRONMENT="{sys.prefix}" uv sync --project "{Path(__file__).resolve().parents[1]}" --extra ja --extra animate`, then rerun this command '
             "(keep --extra ja: syncing without it removes the Japanese OCR)."
         ) from None
 

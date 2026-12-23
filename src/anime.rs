@@ -479,6 +479,7 @@ fn print_silent(project: &str, silent: &[(&str, &str)]) {
 }
 
 pub fn run(project: &Project, opts: &Options) -> Result<()> {
+    opts.out.as_deref().map(render::check_out).transpose()?;
     let mut tl = Timeline::load(project)?;
     let source = opts.style_from.as_deref().map(Project::open).transpose()?;
     let mut bible = resolve_bible(project, source.as_ref(), opts)?;

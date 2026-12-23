@@ -499,6 +499,7 @@ fn analyze(project: &Project, detector: &str, force: bool, review: Option<Review
 }
 
 fn render(project: &Project, out: Option<PathBuf>, mut opts: render::RenderOptions, no_animate: bool, settings: animate::Settings, output: render::Output) -> Result<()> {
+    out.as_deref().map(render::check_out).transpose()?;
     let mut tl = Timeline::load(project)?;
     if no_animate {
         tl.shots.iter_mut().for_each(|s| s.mode = Mode::Motion);

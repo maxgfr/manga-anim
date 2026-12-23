@@ -474,6 +474,18 @@ pub fn parts(shots: &[&Shot], max: Option<f64>, split: bool) -> Vec<Vec<String>>
     groups
 }
 
+/// Refuses an `--out` that ffmpeg would only reject at the very end, once everything is rendered
+/// or paid for.
+pub fn check_out(out: &Path) -> Result<()> {
+    if out.is_dir() {
+        bail!("--out {0} is a folder: add a file name, like {0}/video.mp4", out.display());
+    }
+    if out.extension().is_none() {
+        bail!("--out {0} has no extension: use {0}.mp4", out.display());
+    }
+    Ok(())
+}
+
 fn part_path(out: &Path, n: usize) -> PathBuf {
     let stem = out.file_stem().unwrap_or_default().to_string_lossy();
     let extension = out.extension().unwrap_or_default().to_string_lossy();
@@ -551,15 +563,19 @@ pub fn run(project: &Project, tl: &Timeline, clips: &HashMap<String, PathBuf>, o
     if let Some(parent) = opts.out.parent() {
         fs::create_dir_all(parent)?;
     }
+    // Written aside: a failure leaves the previous video as it was.
+    let tmp = opts.out.with_file_name(format!(".tmp-{}", opts.out.file_name().unwrap_or_default().to_string_lossy()));
     let status = Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
         .arg(&list)
         .args(["-c", "copy", "-movflags", "+faststart"])
-        .arg(&opts.out)
+        .arg(&tmp)
         .status()?;
     if !status.success() {
-        bail!("ffmpeg concatenation failed");
+        fs::remove_file(&tmp).ok();
+        bail!("ffmpeg could not write {}", opts.out.display());
     }
+    fs::rename(&tmp, &opts.out)?;
     // Shots no longer in the timeline clutter the cache.
     let keep: Vec<&PathBuf> = parts.iter().collect();
     let all_ids: Vec<&str> = tl.shots.iter().map(|s| s.id.as_str()).collect();

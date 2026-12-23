@@ -2,8 +2,8 @@
 
 Job: {"model": "...", "items": [{"id", "text", "voice", "speed", "out"}], "results": "/…/durations.json"}
 Local: the language comes from the first letter of the voice (ff_siwis → f = French).
-OpenRouter and llm-connect: the job also has "backend", and voices are the model's own ids. The
-results file is updated after each line, so an interrupted run keeps the lines already paid for.
+OpenRouter and llm-connect: the job also has "backend", and voices are the model's own ids.
+The results file is updated after each line, so an interrupted run keeps the lines already made.
 """
 
 from __future__ import annotations
@@ -125,8 +125,8 @@ def main() -> None:
         Path(item["out"]).parent.mkdir(parents=True, exist_ok=True)
         sf.write(item["out"], audio, SAMPLE_RATE)
         durations[item["id"]] = len(audio) / SAMPLE_RATE
+        write_results(job["results"], durations)
         print(f"[{n}/{len(job['items'])}] {item['id']} {durations[item['id']]:.1f}s  {item['text'][:60]}", file=sys.stderr)
-    Path(job["results"]).write_text(json.dumps(durations, indent=2))
 
 
 if __name__ == "__main__":

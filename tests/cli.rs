@@ -577,6 +577,32 @@ fn project_list_shows_what_it_cannot_open() {
 }
 
 #[test]
+fn an_interrupted_voice_run_keeps_its_finished_lines() {
+    let env = analyzed_project();
+    let dir = env.dir.path().display().to_string();
+    let worker = |line: &str, end: &str| {
+        format!(
+            r#"for job; do :; done
+cp "$job" '{dir}/job.json'
+mkdir -p '{dir}/home/projects/p/audio'
+echo wav > '{dir}/home/projects/p/audio/{line}.wav'
+echo '{{"{line}": 1.5}}' > "$(grep -o '"results": "[^"]*"' "$job" | cut -d'"' -f4)"
+{end}"#
+        )
+    };
+    // As with Ctrl+C, the command dies along with its worker.
+    env.fake_tool("uv", &worker("0001_t0", "kill -9 $PPID"));
+    assert!(!env.run(&["voice", "p"]).status.success());
+    env.fake_tool("uv", &worker("0002_t0", "exit 0"));
+    env.ok(&["voice", "p"]);
+    let asked = fs::read_to_string(env.dir.path().join("job.json")).unwrap();
+    assert!(asked.contains("0002_t0") && !asked.contains("0001_t0"), "a finished line is made again: {asked}");
+    let index = fs::read_to_string(env.project("p/audio/index.json")).unwrap();
+    assert!(index.contains("0001_t0") && index.contains("0002_t0"), "{index}");
+    assert!(env.ok(&["voice", "p"]).contains("up to date (2 lines)"));
+}
+
+#[test]
 fn a_mistake_in_the_voices_names_the_file() {
     let env = analyzed_project();
     for cast in ["narrator = ", "narrator = \"af_heart@fast\"\npool = []"] {

@@ -166,6 +166,12 @@ impl AudioIndex {
             .unwrap_or_default()
     }
 
+    fn save(&self, project: &Project) -> Result<()> {
+        fs::create_dir_all(project.path("audio"))?;
+        write_atomic(&project.path("audio/index.json"), serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+
     pub fn duration(&self, id: &str) -> Option<f64> {
         self.clips.get(id).map(|c| c.1)
     }
@@ -226,6 +232,32 @@ pub fn speakable(text: &str) -> String {
         .join(" ")
 }
 
+/// The hash of each line a run is generating, next to the durations its worker reports.
+const PENDING: &str = "work/tts_pending.json";
+const RESULTS: &str = "work/tts_durations.json";
+
+/// Adds to the index the lines the worker finished, then forgets that run. Returns their ids.
+fn collect(project: &Project, index: &mut AudioIndex) -> Result<Vec<String>> {
+    let mut done = Vec::new();
+    let read = |rel: &str| fs::read_to_string(project.path(rel)).ok();
+    if let (Some(pending), Some(results)) = (read(PENDING), read(RESULTS))
+        && let Ok(hashes) = serde_json::from_str::<HashMap<String, String>>(&pending)
+        && let Ok(durations) = serde_json::from_str::<HashMap<String, f64>>(&results)
+    {
+        for (id, hash) in hashes {
+            if let Some(d) = durations.get(&id) {
+                done.push(id.clone());
+                index.clips.insert(id, (hash, *d));
+            }
+        }
+        index.save(project)?;
+    }
+    for rel in [PENDING, RESULTS] {
+        fs::remove_file(project.path(rel)).ok();
+    }
+    Ok(done)
+}
+
 pub fn run(project: &Project, force: bool, backend: &Backend) -> Result<()> {
     let cast = Cast::load(project)?;
     if !cast.enabled {
@@ -234,6 +266,8 @@ pub fn run(project: &Project, force: bool, backend: &Backend) -> Result<()> {
     }
     let mut casting = Casting::new(&cast);
     let mut index = AudioIndex::load(project);
+    // A run stopped with Ctrl+C had no time to do it: its lines are made, and may be paid for.
+    collect(project, &mut index)?;
     let mut items = Vec::new();
     let mut hashes = HashMap::new();
     let mut wanted = Vec::new();
@@ -260,7 +294,7 @@ pub fn run(project: &Project, force: bool, backend: &Backend) -> Result<()> {
         println!("voices up to date ({} lines)", wanted.len());
     } else {
         println!("{} lines to generate ({} already up to date)", items.len(), wanted.len() - items.len());
-        let results = project.path("work/tts_durations.json");
+        let results = project.path(RESULTS);
         let refuse_kokoro = |model: &str| match items.iter().find(|i| is_kokoro_voice(&i.voice)) {
             Some(item) => bail!(
                 "cast.toml uses the Kokoro voice \"{}\", which {model} does not know: set narrator, pool and [voices] to voice ids of that model",
@@ -289,33 +323,18 @@ pub fn run(project: &Project, force: bool, backend: &Backend) -> Result<()> {
                 (Some("connect"), Some(provider.clone()), Some(script.to_string_lossy().into()), model.clone())
             }
         };
-        // A leftover file from an earlier run must not pass for this run's results.
-        let _ = fs::remove_file(&results);
+        fs::create_dir_all(project.path("work"))?;
+        write_atomic(&project.path(PENDING), serde_json::to_string(&hashes)?)?;
         let job = TtsJob { backend: name, provider, script, model, items, results: results.to_string_lossy().into() };
         let outcome = worker::run("tts", &job, &project.path("work/tts_job.json"));
-        if let Err(e) = outcome {
-            // An interrupted OpenRouter run leaves partial results: keep the lines already paid for.
-            if let Ok(text) = fs::read_to_string(&results) {
-                let durations: HashMap<String, f64> = serde_json::from_str(&text)?;
-                for (id, hash) in hashes {
-                    if let Some(d) = durations.get(&id) {
-                        index.clips.insert(id, (hash, *d));
-                    }
-                }
-                fs::create_dir_all(project.path("audio"))?;
-                write_atomic(&project.path("audio/index.json"), serde_json::to_string_pretty(&index)?)?;
-            }
-            return Err(e);
-        }
-        let durations: HashMap<String, f64> = serde_json::from_str(&fs::read_to_string(&results)?)?;
-        for (id, hash) in hashes {
-            let Some(d) = durations.get(&id) else { bail!("missing duration for {id}") };
-            index.clips.insert(id, (hash, *d));
+        // A run that fails halfway leaves partial results: keep the lines already made.
+        let done = collect(project, &mut index)?;
+        outcome?;
+        if let Some(id) = hashes.keys().find(|id| !done.contains(id)) {
+            bail!("missing duration for {id}");
         }
     }
-    fs::create_dir_all(project.path("audio"))?;
-    write_atomic(&project.path("audio/index.json"), serde_json::to_string_pretty(&index)?)?;
-    Ok(())
+    index.save(project)
 }
 
 #[cfg(test)]

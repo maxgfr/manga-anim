@@ -494,6 +494,9 @@ fn part_path(out: &Path, n: usize) -> PathBuf {
 
 /// Renders one file per group of shots, numbered when there are several.
 pub fn run_parts(project: &Project, tl: &Timeline, clips: &HashMap<String, PathBuf>, opts: RenderOptions, groups: Vec<Vec<String>>) -> Result<Vec<PathBuf>> {
+    if groups.is_empty() {
+        bail!("no shots to render");
+    }
     let several = groups.len() > 1;
     groups
         .into_iter()

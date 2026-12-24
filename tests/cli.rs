@@ -698,6 +698,18 @@ esac"#,
 }
 
 #[test]
+fn a_render_with_every_shot_skipped_fails() {
+    let env = analyzed_project();
+    env.ok(&["timeline", "p"]);
+    let timeline = env.project("p/timeline.json");
+    fs::write(&timeline, fs::read_to_string(&timeline).unwrap().replace(r#""skip": false"#, r#""skip": true"#)).unwrap();
+    for extra in [&[][..], &["--max-duration", "60"], &["--max-duration", "60", "--split"]] {
+        let err = env.fails(&[&["render", "p"], extra].concat());
+        assert!(err.contains("no shots to render"), "{err}");
+    }
+}
+
+#[test]
 fn an_unusable_out_is_refused_before_any_work() {
     let env = analyzed_project();
     env.ok(&["timeline", "p"]);

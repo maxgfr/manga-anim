@@ -815,7 +815,9 @@ fn the_reader_refuses_to_save_over_a_newer_version() {
     };
     let saved = put("First tab", &version);
     assert_eq!(saved.status(), 204);
-    assert_eq!(put("Second tab", &version).status(), 412);
+    let refused = put("Second tab", &version);
+    assert_eq!(refused.status(), 412);
+    assert_eq!(refused.headers().get("etag"), saved.headers().get("etag"), "which version is in the way is not said");
     assert!(fs::read_to_string(&path).unwrap().contains("First tab"));
     assert_eq!(put("First tab again", saved.headers().get("etag").unwrap()).status(), 204);
 

@@ -56,7 +56,7 @@ async function reader(pages = 4, { silent = false } = {}) {
     if (method === "PUT") {
       if (server.refuse instanceof Error) throw server.refuse;
       if (server.refuse) return { ok: false, status: 500, text: async () => server.refuse };
-      if (server.etag && headers["if-match"] && headers["if-match"] !== server.etag) return { ok: false, status: 412, text: async () => "changed" };
+      if (server.etag && headers["if-match"] && headers["if-match"] !== server.etag) return { ok: false, status: 412, headers: etag(), text: async () => "changed" };
       server.pages[page] = JSON.parse(body);
       if (server.etag) server.etag += "+";
       return { ok: true, status: 204, headers: etag() };
@@ -166,6 +166,23 @@ test("a page changed elsewhere is only replaced when asked to", async () => {
   r.edit("mine again");
   await r.click("next");
   assert.match(r.$("where").textContent, /^page 3\//, "its own version is taken for someone else's");
+});
+
+test("replacing the version one was told about does not replace a later one", async () => {
+  const r = await reader();
+  r.server.etag = "v1";
+  await r.click("next");
+  r.edit("mine");
+  r.server.etag = "v2";
+  await r.click("save");
+  assert.match(r.$("status").textContent, /changed in another tab/);
+  r.server.pages[1].texts[0].text = "theirs, later";
+  r.server.etag = "v3";
+  await r.click("save");
+  assert.equal(r.server.pages[1].texts[0].text, "theirs, later");
+  assert.match(r.$("status").textContent, /changed in another tab/);
+  await r.click("save");
+  assert.equal(r.server.pages[1].texts[0].text, "mine");
 });
 
 test("an analysis that cannot be read is not said to be missing", async () => {

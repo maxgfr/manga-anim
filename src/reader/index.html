@@ -207,9 +207,10 @@ async function put(asked) {
     let problem = null;
     try {
       const headers = { "content-type": "application/json" };
-      if (version && !conflict) headers["if-match"] = version;
+      if (version) headers["if-match"] = version;
       const res = await fetch(`/api/analysis/${index}`, { method: "PUT", headers, body: JSON.stringify(data) });
-      if (res.status === 412) { conflict = true; setStatus(conflictText, "error"); return false; }
+      // Saving again replaces the version told about here, not one saved after it.
+      if (res.status === 412) { conflict = true; version = res.headers?.get("etag"); setStatus(conflictText, "error"); return false; }
       if (res.ok) { conflict = false; version = res.headers?.get("etag"); }
       else problem = await res.text() || `error ${res.status}`;
     } catch (e) { problem = e.message; }

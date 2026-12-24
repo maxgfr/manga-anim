@@ -60,8 +60,14 @@ async fn put_analysis(State(app): State<Shared>, Path(i): Path<usize>, headers: 
     let path = app.project.analysis_path(page);
     let _turn = app.writing.lock().unwrap_or_else(|e| e.into_inner());
     let seen = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok());
-    if seen.is_some() && seen != version(&path).as_deref() {
-        return err(StatusCode::PRECONDITION_FAILED, "this page was changed in another tab or by a command since you opened it");
+    let current = version(&path);
+    if seen.is_some() && seen != current.as_deref() {
+        let mut refused = err(StatusCode::PRECONDITION_FAILED, "this page was changed in another tab or by a command since you opened it");
+        // Which version is in the way, so that only that one can be replaced on purpose.
+        if let Some(etag) = current.and_then(|v| v.parse().ok()) {
+            refused.headers_mut().insert(header::ETAG, etag);
+        }
+        return refused;
     }
     match body.save(&path) {
         Ok(()) => (StatusCode::NO_CONTENT, [(header::ETAG, version(&path).unwrap_or_default())]).into_response(),

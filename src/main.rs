@@ -572,6 +572,7 @@ fn dispatch() -> Result<()> {
                     Some(t) => t,
                     None => src.series_title(&id)?,
                 };
+                library::check_title(&title)?;
                 let all = src.chapters(&id, &lang)?;
                 // One version per number: downloadable first, then the requested group.
                 let mut best: std::collections::BTreeMap<String, sources::ChapterInfo> = Default::default();

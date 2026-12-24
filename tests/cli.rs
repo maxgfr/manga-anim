@@ -279,6 +279,20 @@ fn title_without_letters_is_refused() {
 }
 
 #[test]
+fn a_fetched_title_without_letters_is_refused() {
+    let env = Env::new();
+    fs::create_dir_all(env.library("86/1")).unwrap();
+    // The chapter would take the place of the whole title "86". No network: the proxy is closed.
+    let out = Command::new(env!("CARGO_BIN_EXE_manga"))
+        .args(["source", "fetch", "id", "--chapters", "86", "--lang", "en", "--title", "!!!"])
+        .envs([("MANGA_HOME", env.home.as_path()), ("HTTPS_PROXY", Path::new("http://127.0.0.1:9"))])
+        .output()
+        .unwrap();
+    assert!(!out.status.success() && text(&out).contains("no letter or digit"), "{}", text(&out));
+    assert_eq!(names(&env.library("86")), ["1"]);
+}
+
+#[test]
 fn missing_input_is_named_in_the_error() {
     let env = Env::new();
     let err = env.fails(&["import", "nowhere.cbz", "--title", "x"]);

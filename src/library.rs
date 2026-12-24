@@ -12,6 +12,12 @@ use anyhow::{Context, Result, bail, ensure};
 
 use crate::home::{is_image, library_dir, natural_key, slugify};
 
+/// Refuses a title whose folder would be the library itself: its chapters would replace whole titles.
+pub fn check_title(title: &str) -> Result<()> {
+    ensure!(!slugify(title).is_empty(), "\"{title}\" has no letter or digit to name a library folder: pass another --title");
+    Ok(())
+}
+
 pub fn title_dir(title: &str) -> PathBuf {
     library_dir().join(slugify(title))
 }
@@ -108,7 +114,7 @@ pub fn default_title(path: &Path) -> String {
 /// subfolders is a series, with each entry becoming a chapter. Nothing is written
 /// before every chapter number is known to be used once.
 pub fn import(src: &Path, title: &str, chapter: Option<f64>) -> Result<Vec<(f64, usize)>> {
-    ensure!(!slugify(title).is_empty(), "\"{title}\" has no letter or digit to name a library folder: pass another --title");
+    check_title(title)?;
     let canonical = src.canonicalize().with_context(|| format!("not found: {}", src.display()))?;
     // `.` and `..` have no name of their own.
     let src = if src.file_name().is_some() { src } else { canonical.as_path() };

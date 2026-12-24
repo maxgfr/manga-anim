@@ -373,5 +373,31 @@ console.log("{}");
         self.assertEqual(list(json.loads(results.read_text())), ["line0"])
 
 
+class Reanalysis(Case):
+    def test_a_correction_saved_meanwhile_is_kept(self) -> None:
+        pages = []
+        for name in ("0001", "0002"):
+            Image.new("RGB", (100, 100), "white").save(self.dir / f"{name}.png")
+            (self.dir / f"{name}.json").write_text(json.dumps({**PAGE, "page": f"{name}.png"}))
+            pages.append({"image": str(self.dir / f"{name}.png"), "out": str(self.dir / f"{name}.json"), "prefix": name})
+        job = self.dir / "job.json"
+        job.write_text(json.dumps({"lang": "en", "direction": "rtl", "detector": "vision", "pages": pages}))
+        second = self.dir / "0002.json"
+
+        def observe(img, lang) -> list:
+            # The reader saves page 2 while page 1 is being read.
+            if "Corrected" not in second.read_text():
+                second.write_text(second.read_text().replace("H3LLO", "Corrected"))
+            return []
+
+        fakes = {"Ocr": mock.Mock(), "detect_panels_cv": lambda gray: [[0.0, 0.0, 100.0, 100.0]], "vision_observations": observe}
+        with mock.patch.multiple(analyze, **fakes), mock.patch.object(sys, "argv", ["analyze", str(job)]):
+            analyze.main()
+            self.assertEqual(json.loads((self.dir / "0001.json").read_text())["texts"], [], "page 1 was not analyzed again")
+            self.assertIn("Corrected", second.read_text())
+            analyze.main()
+        self.assertEqual(json.loads(second.read_text())["texts"], [], "asked again, it is replaced")
+
+
 if __name__ == "__main__":
     unittest.main()

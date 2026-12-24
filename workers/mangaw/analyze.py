@@ -132,9 +132,9 @@ def analyze_api(pages: list[dict], bank: list[dict], lang: str, rtl: bool, ocr: 
         reviewer = make_reviewer(lang, rtl, [c["name"] for c in bank], review)
         for job in pages:
             draft = Path(job["out"] + ".draft")
-            analyze_vision([{**job, "out": str(draft)}], lang, rtl, ocr)
+            analyze_vision([{"image": job["image"], "out": str(draft), "prefix": job["prefix"]}], lang, rtl, ocr)
             page = reviewer.review(job["image"], json.loads(draft.read_text()))
-            Path(job["out"]).write_text(json.dumps(page, ensure_ascii=False, indent=2))
+            save_analysis(job, page)
             draft.unlink()
     print(f"{reviewer.label}: {reviewer.tokens[0]} input tokens, {reviewer.tokens[1]} output tokens", file=sys.stderr)
 
@@ -220,6 +220,20 @@ def speaker_names(res: dict, labels: list[str | None]) -> dict[int, str]:
 # --- Output --------------------------------------------------------------------------
 
 
+def content(path: str) -> str | None:
+    return Path(path).read_text() if Path(path).exists() else None
+
+
+def save_analysis(job: dict, page: dict) -> None:
+    out = Path(job["out"])
+    # "before": what the file held when the run started, and what was backed up if it is replaced.
+    if "before" in job and content(job["out"]) != job["before"]:
+        print(f"{out.name}: corrected since this run started, kept as it is (--force again to replace it)", file=sys.stderr)
+        return
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(page, ensure_ascii=False, indent=2))
+
+
 def write_page(job: dict, img: Image.Image, panels: list, texts: list[dict], ocr: Ocr, detector: str, characters: list[dict] | None = None) -> None:
     w, h = img.size
     out_texts = []
@@ -247,14 +261,15 @@ def write_page(job: dict, img: Image.Image, panels: list, texts: list[dict], ocr
         "characters": characters or [],
         "detector": detector,
     }
-    Path(job["out"]).parent.mkdir(parents=True, exist_ok=True)
-    Path(job["out"]).write_text(json.dumps(result, ensure_ascii=False, indent=2))
+    save_analysis(job, result)
     n = sum(1 for t in out_texts if t["essential"])
     print(f"{result['page']}: {len(panels)} panels, {n} bubbles", file=sys.stderr)
 
 
 def main() -> None:
     job = json.loads(Path(sys.argv[1]).read_text())
+    for page in job["pages"]:
+        page["before"] = content(page["out"])
     rtl = job["direction"] == "rtl"
     ocr = Ocr(job["lang"])
     if job["detector"] == "vision":

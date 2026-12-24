@@ -667,6 +667,37 @@ fn a_failed_render_keeps_the_previous_video() {
 }
 
 #[test]
+fn two_renders_at_once_do_not_mix_their_shots() {
+    let env = analyzed_project();
+    env.ok(&["timeline", "p", "--page-intro", "0"]);
+    let started = env.dir.path().join("started");
+    // Putting a.mp4 together takes a while; a "video" is the list of its shots.
+    env.fake_tool(
+        "ffmpeg",
+        &format!(
+            r#"for out; do case "$last" in -i) list=$out;; esac; last=$out; done
+case "$*" in
+  *concat*a.mp4) touch '{}'; sleep 3; cp "$list" "$out";;
+  *concat*) cp "$list" "$out";;
+  *) echo shot > "$out";;
+esac"#,
+            started.display()
+        ),
+    );
+    let (a, b) = (env.dir.path().join("a.mp4"), env.dir.path().join("b.mp4"));
+    std::thread::scope(|scope| {
+        scope.spawn(|| env.ok(&["render", "p", "--shots", "1", "--out", a.to_str().unwrap()]));
+        while !started.exists() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        env.ok(&["render", "p", "--shots", "2", "--out", b.to_str().unwrap()]);
+    });
+    let (a, b) = (fs::read_to_string(a).unwrap(), fs::read_to_string(b).unwrap());
+    assert!(a.contains("p0001_k0") && !a.contains("p0002_k0"), "{a}");
+    assert!(b.contains("p0002_k0") && !b.contains("p0001_k0"), "{b}");
+}
+
+#[test]
 fn an_unusable_out_is_refused_before_any_work() {
     let env = analyzed_project();
     env.ok(&["timeline", "p"]);

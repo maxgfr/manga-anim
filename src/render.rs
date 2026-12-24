@@ -513,6 +513,13 @@ pub fn run(project: &Project, tl: &Timeline, clips: &HashMap<String, PathBuf>, o
     let style = CaptionStyle::load(&caption_font(), tl.height, tl.width, opts.show_speaker)?;
     let cache = project.path("work/render");
     fs::create_dir_all(&cache)?;
+    // Another render of this project shares this folder: it would replace the list of shots to put
+    // together, or remove the shots it does not use itself. Released when the file closes.
+    let turn = fs::File::create(cache.join(".lock"))?;
+    if turn.try_lock().is_err() {
+        println!("another render of this project is running: waiting for it");
+        turn.lock()?;
+    }
     // The path depends on neighboring shots: computed over the whole timeline, even for a preview.
     let scroll = match opts.style {
         Style::Scroll => {

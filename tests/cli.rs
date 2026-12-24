@@ -420,6 +420,16 @@ fn key_images_need_no_character_portrait() {
 }
 
 #[test]
+fn a_project_named_as_its_own_style_keeps_its_images() {
+    let env = anime_project();
+    env.fake_workers("");
+    env.ok(&KEYFRAMES);
+    let before = snapshot(&env.project("p/anime"));
+    env.ok(&[&KEYFRAMES[..], &["--style-from", "p"]].concat());
+    assert_eq!(snapshot(&env.project("p/anime")), before);
+}
+
+#[test]
 fn anime_holds_the_limit_to_what_the_model_bills() {
     let paid = |bill: &str, limit: &[&str]| {
         let env = anime_project();

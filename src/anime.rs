@@ -481,7 +481,8 @@ fn print_silent(project: &str, silent: &[(&str, &str)]) {
 pub fn run(project: &Project, opts: &Options) -> Result<()> {
     opts.out.as_deref().map(render::check_out).transpose()?;
     let mut tl = Timeline::load(project)?;
-    let source = opts.style_from.as_deref().map(Project::open).transpose()?;
+    // A project already has its own style: copying its images over themselves would empty them.
+    let source = opts.style_from.as_deref().map(Project::open).transpose()?.filter(|s| s.root != project.root);
     let mut bible = resolve_bible(project, source.as_ref(), opts)?;
     let parts = render::parts(&targets(&tl, &opts.shots)?, opts.max_duration, opts.split);
     let ids: Vec<String> = parts.concat();

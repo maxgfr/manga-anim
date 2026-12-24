@@ -312,7 +312,37 @@ fn join_zip_path(base: &Path, href: &str) -> String {
 /// written `page%201&amp;2.jpg`. Some archives name their entries that way too, so as is first.
 fn find_entry(archive: &mut zip::ZipArchive<fs::File>, base: &Path, href: &str) -> String {
     let raw = join_zip_path(base, href);
-    if archive.by_name(&raw).is_ok() { raw } else { percent_decode(&raw.replace("&amp;", "&")) }
+    if archive.by_name(&raw).is_ok() { raw } else { percent_decode(&join_zip_path(base, &unescape_xml(href))) }
+}
+
+/// Replaces the character references of XML: `&amp;`, `&#38;` and `&#x26;` are all `&`.
+fn unescape_xml(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let reference = rest.find(';').map(|end| &rest[1..end]);
+        let found = reference.and_then(|name| match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => {
+                let number = name.strip_prefix('#')?;
+                let code = match number.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16),
+                    None => number.parse(),
+                };
+                code.ok().and_then(char::from_u32)
+            }
+        });
+        // An `&` on its own stays as it is.
+        out.push(found.unwrap_or('&'));
+        rest = &rest[if found.is_some() { reference.unwrap_or_default().len() + 2 } else { 1 }..];
+    }
+    out + rest
 }
 
 fn percent_decode(s: &str) -> String {

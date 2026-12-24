@@ -249,6 +249,16 @@ fn epub_pages_with_spaces_and_accents_are_all_imported_in_order() {
 }
 
 #[test]
+fn epub_links_with_any_xml_reference_are_followed() {
+    let env = Env::new();
+    let book = env.dir.path().join("book.epub");
+    epub(&book, &[("c.png", "c.png"), ("b's.png", "b&#x27;s.png"), ("a&b.png", "a&#38;b.png"), ("0 \"q\".png", "0%20&quot;q&quot;.png")]);
+    env.ok(&["import", book.to_str().unwrap(), "--title", "t", "--chapter", "1"]);
+    let widths: Vec<u32> = names(&env.library("t/1")).iter().map(|n| image::image_dimensions(env.library("t/1").join(n)).unwrap().0).collect();
+    assert_eq!(widths, [10, 11, 12, 13]);
+}
+
+#[test]
 fn analyze_names_an_unreadable_page_before_starting() {
     let env = Env::new();
     let dir = env.pages("pages", 2);

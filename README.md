@@ -293,11 +293,29 @@ audio, 24 kHz WAV, PNG panels, cache keys including backend, provider and model)
   editing when panels use character refs, is refused before anything is billed. A model the catalog
   does not list, or does not describe, runs with its provider's defaults and a warning, and its
   references cannot be checked.
+- **Kling 4.5** (preview): the catalog does not give its lengths, resolutions and prices, so the
+  worker holds them. What the catalog says wins.
 - **Voices** are sent as is from `cast.toml`, which must hold ids of that model. Speed is applied
   locally. Audio must arrive in a container (MP3, WAV...), which is what these providers return.
 - **Drawing**: fal needs a model that takes several images, such as `fal-ai/flux-2/edit`, when a
   panel has more than one reference; Replicate takes one reference, or eight with a
   `black-forest-labs/flux-2-*` model.
+
+For example, an episode with Kling 4.5 on fal, first without paying, then for real:
+
+```sh
+export FAL_KEY=...
+manga anime ep1 --backend connect --provider fal --image-model fal-ai/flux-2/edit \
+  --video-model kling/v4.5-preview/image-to-video --max-area 400000 --max-seconds 60 --dry-run
+# the same command without --dry-run draws and animates the episode
+```
+
+It makes clips of 3 to 45 whole seconds and starts from the panel. fal charges $0.066 per second at
+480p, which `--max-area 400000` (832x448) is enough for, and $0.246 at 1080p, which the default size
+asks for (December 2026). On Replicate the model is `kwaivgi/kling-v4.5-preview` ($0.049 and $0.197).
+It is a preview: its name and price may change. It always renders sound, which is removed with
+`--no-sfx` and by `manga render`. It takes images of at least 300 px a side and a ratio up to 5:2, so
+`manga render` refuses it a very narrow or small panel; the key images of `manga anime` always fit.
 
 `--model` is required: there is no default, because the model decides what you pay. The clips,
 WAV files and panels produced are the same as with the local models, and the cache key includes

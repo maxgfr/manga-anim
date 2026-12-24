@@ -266,6 +266,104 @@ test("video: the bill counts the lengths the model makes, and generates nothing"
   assert.equal(requests.length, 0);
 });
 
+const KLING = "kling/v4.5-preview/image-to-video";
+const FAL_JOB = `/v1/kling/v4.5-preview/requests/r1`;
+
+/** Only the header of a PNG: all that is read of it before it is sent. */
+function frame(width, height) {
+  const data = Buffer.from(PNG);
+  data.writeUInt32BE(width, 16);
+  data.writeUInt32BE(height, 20);
+  writeFileSync(path.join(dir, "panel.png"), data);
+  return `data:image/png;base64,${data.toString("base64")}`;
+}
+
+/** What a catalog lists for a model it does not describe, as fal's does. */
+const undescribed = (provider, id) => ({ provider, id, operations: ["image-to-video"], inputs: ["image"], durations: null, resolutions: null, aspectRatios: null, audio: null, seed: null, prices: [] });
+
+async function klingBody(item, entries) {
+  requests.length = 0;
+  let polls = 0;
+  routes.set(`POST /v1/${KLING}`, (req, res) => json(res, 200, { request_id: "r1", response_url: "https://queue.fal.run/kling/v4.5-preview/requests/r1" }));
+  routes.set(`GET ${FAL_JOB}`, (req, res) => (polls++ ? json(res, 200, { video: { url: `${base}/file.mp4`, content_type: "video/mp4" } }) : json(res, 400, { detail: "Request is still in progress" })));
+  routes.set("GET /v1/file.mp4", (req, res) => res.end("fake-mp4"));
+  const result = await run(videoRequest({ provider: "fal", model: KLING, item: { ...videoRequest().item, ...item } }), { env: { FAL_KEY: KEY }, entries });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(readFileSync(path.join(dir, "clip.src.mp4"), "utf8"), "fake-mp4");
+  const posts = requests.filter((r) => r.method === "POST");
+  assert.deepEqual(posts.map((r) => r.url), [`/v1/${KLING}`]);
+  assert.equal(posts[0].headers.authorization, `Key ${KEY}`);
+  assert.ok(!("authorization" in requests.find((r) => r.url.endsWith("file.mp4")).headers));
+  return { body: JSON.parse(posts[0].body), stderr: result.stderr };
+}
+
+test("video: Kling 4.5 at fal starts from the panel, at the shortest length that covers it", async () => {
+  const start_image_url = frame(1280, 720);
+  for (const entries of [[undescribed("fal", KLING)], []]) {
+    const { body, stderr } = await klingBody({ width: 832, height: 448, frames: 49 }, entries);
+    assert.deepEqual(body, { prompt: "wind", start_image_url, duration: 3, resolution: "480p" });
+    assert.equal(stderr, "");
+  }
+  const long = await klingBody({ width: 1280, height: 704, frames: 24 * 7 + 5, audio: true }, []);
+  assert.deepEqual(long.body, { prompt: "wind", start_image_url, duration: 8, resolution: "1080p" });
+});
+
+test("video: what the catalog says of Kling 4.5 replaces what is known here", async () => {
+  frame(1280, 720);
+  const { body } = await klingBody({ width: 832, height: 448, frames: 49 }, [{ ...undescribed("fal", KLING), durations: [4, 6], resolutions: ["720p"], seed: true }]);
+  assert.deepEqual([body.duration, body.resolution, body.seed], [4, "720p", 42]);
+});
+
+test("video: Kling 4.5 at Replicate starts from the panel too", async () => {
+  const start_image = frame(1280, 720);
+  const done = predicted({ status: "succeeded", output: `${base}/file.mp4` });
+  routes.set("POST /v1/models/kwaivgi/kling-v4.5-preview/predictions", (req, res) => json(res, 201, done));
+  routes.set("GET /v1/predictions/job1", (req, res) => json(res, 200, done));
+  routes.set("GET /v1/file.mp4", (req, res) => res.end("x"));
+  const result = await run(videoRequest({ model: "kwaivgi/kling-v4.5-preview" }), { env: { REPLICATE_API_TOKEN: KEY } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(requests[0].body).input, { prompt: "wind", start_image, duration: 3, resolution: "480p" });
+});
+
+test("video: an image Kling 4.5 cannot take is refused before billing", async () => {
+  for (const [width, height] of [[299, 400], [1200, 400]]) {
+    frame(width, height);
+    const result = await run(videoRequest({ provider: "fal", model: KLING }), { env: { FAL_KEY: KEY } });
+    assertReported(result, `${width}x${height}`, "of p1", "--off");
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("video: the bill of Kling 4.5 follows the resolution, and needs no key", async () => {
+  const out = path.join(dir, "bill.json");
+  const bill = async (provider, model, size, entries = []) => {
+    const check = [{ id: "a", frames: 41, audio: true, ...size }, { id: "b", frames: 24 * 7 + 5, audio: true, ...size }];
+    const result = await run({ kind: "video", provider, model, out, item: {}, check }, { entries });
+    assert.equal(result.code, 0, result.stderr);
+    const { seconds, usd } = JSON.parse(readFileSync(out, "utf8"));
+    return [seconds, Number(usd.toFixed(3))];
+  };
+  const [draft, full] = [{ width: 832, height: 448 }, { width: 1280, height: 704 }];
+  // 1.7 s and 7.2 s of clip: 3 s and 8 s made.
+  assert.deepEqual(await bill("fal", KLING, draft, [undescribed("fal", KLING)]), [11, 0.726]);
+  assert.deepEqual(await bill("fal", KLING, full), [11, 2.706]);
+  assert.deepEqual(await bill("replicate", "kwaivgi/kling-v4.5-preview", draft), [11, 0.539]);
+  assert.equal(requests.length, 0);
+});
+
+test("video: a fal id is the whole path when the catalog lists it, whoever owns it", async () => {
+  frame(1280, 720);
+  const post = async (model, entries) => {
+    requests.length = 0;
+    await run(videoRequest({ provider: "fal", model }), { env: { FAL_KEY: KEY }, entries });
+    return requests[0].url;
+  };
+  assert.equal(await post("acme/v1/image-to-video", [undescribed("fal", "acme/v1/image-to-video")]), "/v1/acme/v1/image-to-video");
+  assert.equal(await post("fal-ai/wan/image-to-video", [undescribed("fal", "fal-ai/wan/image-to-video")]), "/v1/fal-ai/wan/image-to-video");
+  assert.equal(await post("luma-ray-2", []), "/v1/fal-ai/luma-ray-2");
+  assert.ok(JSON.parse(requests[0].body).image_url.startsWith("data:image/png;base64,"));
+});
+
 test("video: a failed job is one line naming the provider message", async () => {
   writeFileSync(path.join(dir, "panel.png"), PNG);
   routes.set("POST /v1/models/acme/wan/predictions", (req, res) => json(res, 201, predicted({ status: "starting" })));

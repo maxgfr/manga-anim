@@ -29,6 +29,7 @@ const FPS = 24;
 const CATALOG_TIMEOUT_MS = 20_000;
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
 const TRANSIENT_CODES = new Set(["rate-limit", "overloaded", "server", "auth-or-network"]);
+const FAL_QUEUE = "https://queue.fal.run";
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
 
 // What manga exposes for each kind: the library's providers, minus the aggregators it reaches
@@ -41,6 +42,36 @@ export const PROVIDERS = {
 
 function pick(info, names) {
   return Object.fromEntries(names.map((n) => [n, info[n]]));
+}
+
+/**
+ * Kling 4.5 preview, from its public pages on 2026-12-24: the catalog lists it without its lengths,
+ * resolutions or prices, and it ignores a first frame sent under the usual name, then bills a clip
+ * that has nothing to do with the panel. It always renders sound.
+ */
+const kling45 = (firstFrame, draft, full) => ({
+  operations: ["image-to-video"],
+  durations: Array.from({ length: 43 }, (_, i) => i + 3),
+  resolutions: ["480p", "1080p"],
+  audio: true,
+  prices: [
+    { usdPerSecond: draft, resolution: "480p" },
+    { usdPerSecond: full, resolution: "1080p" },
+  ],
+  firstFrame: { field: firstFrame, minSide: 300, maxRatio: 2.5 },
+});
+
+/** What the catalog does not say about a model. What it does say wins. */
+const KNOWN_VIDEO = {
+  "fal kling/v4.5-preview/image-to-video": kling45("start_image_url", 0.066, 0.246),
+  "replicate kwaivgi/kling-v4.5-preview": kling45("start_image", 0.049, 0.197),
+};
+
+export function withKnown(kind, provider, model, entry) {
+  const known = kind === "video" ? KNOWN_VIDEO[`${provider} ${model}`] : undefined;
+  if (!known) return entry;
+  const said = Object.entries(entry ?? {}).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length));
+  return { provider, id: model, ...known, ...Object.fromEntries(said) };
 }
 
 class Reported extends Error {}
@@ -136,10 +167,13 @@ async function catalogModels(kind) {
 /** The model's capabilities in the free public catalog, or null when they cannot be known. */
 export async function catalogEntry(kind, provider, model, warn = () => {}) {
   try {
-    const entry = (await catalogModels(kind)).find((m) => m.provider === provider && m.id === model) ?? null;
+    const listed = (await catalogModels(kind)).find((m) => m.provider === provider && m.id === model) ?? null;
+    const entry = withKnown(kind, provider, model, listed);
     if (!entry) warn(`${model} is not in the ${provider} catalog: its capabilities cannot be checked, provider defaults apply`);
     return entry;
   } catch {
+    const known = withKnown(kind, provider, model, null);
+    if (known) return known;
     warn(`the ${provider} model catalog could not be read: capabilities cannot be checked, provider defaults apply`);
     return null;
   }
@@ -181,13 +215,13 @@ async function runSpeech(settings, request) {
   return { data: audio.data, mediaType: audio.mediaType, warnings };
 }
 
-async function waitForVideo(settings, job, request) {
+async function waitForVideo(settings, job, request, options) {
   const interval = request.poll_interval_s * 1000;
   const deadline = Date.now() + request.poll_timeout_s * 1000;
   for (;;) {
     let status;
     try {
-      status = await checkVideo(settings, job);
+      status = await checkVideo(settings, job, options);
     } catch (error) {
       if (!TRANSIENT_CODES.has(error.code)) throw error;
       status = { status: "pending" };
@@ -227,17 +261,47 @@ async function checkVideos(settings, request, warn) {
   return { data: JSON.stringify(bill), mediaType: "application/json" };
 }
 
+/** Width and height of a PNG, or null for another format. */
+function pngSize(data) {
+  return data.length > 24 && data.readUInt32BE(0) === 0x89504e47 ? [data.readUInt32BE(16), data.readUInt32BE(20)] : null;
+}
+
+/** The first frame as the model takes it: most read `image`, some only a field of their own. */
+function firstFrame(settings, entry, item, data, durationS) {
+  const mediaType = imageType(item.image);
+  if (!entry?.firstFrame) return { image: { data, mediaType } };
+  const { field, minSide, maxRatio } = entry.firstFrame;
+  const size = pngSize(data);
+  if (size && (Math.min(...size) < minSide || Math.max(...size) / Math.min(...size) > maxRatio))
+    throw new Reported(`${settings.model} cannot start from the ${size.join("x")} image of ${item.id}: it takes at least ${minSide} px a side and a ratio up to ${maxRatio}. Leave that shot still (manga animate <project> ${item.id} --off) or use manga anime`);
+  const options = { [field]: `data:${mediaType};base64,${data.toString("base64")}` };
+  // The fal package writes the length as "5s", and this model takes a whole number.
+  if (settings.provider === "fal" && durationS !== undefined) options.duration = durationS;
+  return { providerOptions: { [settings.provider]: options } };
+}
+
+/**
+ * The fetch for fal's video queue. Its package puts `fal-ai/` before every id, but the catalog's id is
+ * the whole path, and models of other owners have none.
+ */
+export function falFetch(model, listed, baseUrl) {
+  return (input, init) => {
+    let url = String(input);
+    if (listed && !model.startsWith("fal-ai/") && url === `${FAL_QUEUE}/fal-ai/${model}`) url = `${FAL_QUEUE}/${model}`;
+    if (baseUrl && url.startsWith(`${FAL_QUEUE}/`)) url = baseUrl + url.slice(FAL_QUEUE.length);
+    return fetch(url, init);
+  };
+}
+
 async function runVideo(settings, request, warn) {
   if (request.check) return checkVideos(settings, request, warn);
   const { item } = request;
   const entry = await videoEntry(settings, [item], warn);
   const data = await readFile(item.image);
-  const job = await startVideo(settings, {
-    prompt: item.prompt,
-    image: { data, mediaType: imageType(item.image) },
-    ...videoParams(entry, item),
-  });
-  const status = await waitForVideo(settings, job, request);
+  const params = videoParams(entry, item);
+  const options = settings.provider === "fal" ? { fetch: falFetch(settings.model, Boolean(entry), settings.baseUrl) } : {};
+  const job = await startVideo(settings, { prompt: item.prompt, ...firstFrame(settings, entry, item, data, params.durationS), ...params }, options);
+  const status = await waitForVideo(settings, job, request, options);
   const [video] = status.videos;
   if (!video) throw new Reported(`${settings.model} returned no video for ${item.id}`);
   const downloaded = await downloadVideo(video);
@@ -271,7 +335,8 @@ async function main() {
     const request = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     const info = providerInfo(request.kind, request.provider);
     apiKey = (process.env[info.env] ?? "").trim();
-    if (!apiKey) throw new Reported(`${info.env} is not set: create a key at ${info.keyUrl} and export it`);
+    // The bill comes from public lists: nothing is generated, no key is needed.
+    if (!apiKey && !request.check) throw new Reported(`${info.env} is not set: create a key at ${info.keyUrl} and export it`);
     const result = await generate(request, apiKey, warn);
     result.warnings.forEach(warn);
     process.stdout.write(`${JSON.stringify(result)}\n`);

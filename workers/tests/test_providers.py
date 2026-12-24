@@ -330,6 +330,19 @@ class ConnectWorkers(Case):
         self.assertEqual((request["kind"], request["poll_interval_s"], request["poll_timeout_s"]), ("video", 1, 9))
         self.assertNotIn("steps", request["item"])
 
+    def test_a_clip_keeps_its_sound_only_when_asked(self) -> None:
+        image = self.dir / "panel.png"
+        Image.new("RGB", (64, 36), "white").save(image)
+        # Kling 4.5, for one, has no setting to turn the sound off.
+        source = media("-f", "lavfi", "-i", "testsrc=size=320x240:rate=12", "-f", "lavfi", "-i", "sine", "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4")
+        for audio, expected in ((False, ["video"]), (True, ["video", "audio"])):
+            out = self.dir / f"clips/{audio}.mp4"
+            item = {"id": "p1", "image": str(image), "prompt": "wind", "width": 320, "height": 256, "frames": 25, "steps": None, "seed": 42, "audio": audio, "out": str(out)}
+            done = self.run_connect("animate", {"poll_interval_s": 1, "poll_timeout_s": 9, "items": [item]}, source)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(out)], check=True, capture_output=True, text=True)
+            self.assertEqual(probe.stdout.split(), expected)
+
     def test_the_bill_is_asked_for_in_one_request(self) -> None:
         out = self.dir / "bill.json"
         items = [{"id": i, "frames": 73, "width": 1280, "height": 704, "audio": True} for i in ("a", "b")]

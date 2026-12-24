@@ -16,10 +16,11 @@ use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::animate::{self, Settings};
+use crate::animate::{self, Bill, Settings};
 use crate::backend::{Backend, Review};
 use crate::characters;
-use crate::home::{copy_tree, write_atomic};
+use crate::connect;
+use crate::home::{copy_tree, venv_dir, write_atomic};
 use crate::project::Project;
 use crate::render::{self, Format, RenderOptions, Style, crop_panel};
 use crate::story::{self, DrawItem};
@@ -372,20 +373,42 @@ fn check_bill(project: &Project, planned: &Timeline, clips: &[String], opts: &Op
     if opts.video.is_local() {
         return Ok(());
     }
-    let shots: Vec<&Shot> = planned.shots.iter().filter(|s| clips.contains(&s.id)).collect();
-    let bill = animate::bill(project, &shots, &clip_settings(opts, bible, HashMap::new()), key_size(opts.format))?;
+    let bill = ask_bill(&project.path("work"), planned, clips, opts, bible)?;
     match (bill.seconds, opts.max_seconds) {
         (Some(seconds), Some(max)) if seconds > max => {
             bail!("the lengths this model makes come to {seconds:.0} s of video, over --max-seconds {max:.0}: use --shots, --key-shots-only, another model or a higher limit")
         }
         (None, Some(max)) => bail!("this model does not publish its clip lengths, so --max-seconds {max:.0} cannot be held: pick another one, or drop --max-seconds to accept what it makes"),
-        (Some(seconds), _) => {
+        _ => print_bill(&bill),
+    }
+    Ok(())
+}
+
+fn ask_bill(work: &Path, planned: &Timeline, clips: &[String], opts: &Options, bible: &Bible) -> Result<Bill> {
+    let shots: Vec<&Shot> = planned.shots.iter().filter(|s| clips.contains(&s.id)).collect();
+    animate::bill(work, &shots, &clip_settings(opts, bible, HashMap::new()), key_size(opts.format))
+}
+
+fn print_bill(bill: &Bill) {
+    match bill.seconds {
+        Some(seconds) => {
             let price = bill.usd.map(|usd| format!(", about ${usd:.2} at its listed price")).unwrap_or_default();
             println!("{seconds:.0} s of video to be billed{price}, plus the images");
         }
-        (None, None) => println!("this model does not publish its clip lengths: more seconds than that may be billed"),
+        None => println!("this model does not publish its clip lengths: more seconds than that may be billed"),
     }
-    Ok(())
+}
+
+/// The bill for `--dry-run`, which writes nothing in the project and installs nothing: `None`
+/// unless the provider is reached through a worker that is already installed.
+fn dry_bill(planned: &Timeline, clips: &[String], opts: &Options, bible: &Bible) -> Result<Option<Bill>> {
+    if !matches!(opts.video, Backend::Connect { .. }) || !connect::dependencies_ready() || !venv_dir().exists() {
+        return Ok(None);
+    }
+    let work = std::env::temp_dir().join(format!("manga-bill-{}", std::process::id()));
+    let bill = ask_bill(&work, planned, clips, opts, bible);
+    fs::remove_dir_all(&work).ok();
+    bill.map(Some)
 }
 
 fn needs_direction(shot: &Shot) -> bool {
@@ -512,7 +535,10 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
     }
     if opts.dry_run {
         if !clips.is_empty() && !opts.video.is_local() {
-            println!("a model with fixed clip lengths bills more than that; --max-seconds is checked against the real lengths before anything is paid");
+            match dry_bill(&planned, &clips, opts, &bible)? {
+                Some(bill) => print_bill(&bill),
+                None => println!("a model with fixed clip lengths bills more than that; --max-seconds is checked against the real lengths before anything is paid"),
+            }
         }
         return Ok(());
     }

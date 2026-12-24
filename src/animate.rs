@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -226,14 +226,15 @@ pub struct Bill {
 
 /// Asks the worker what the clips of `shots` will be billed: a model with fixed lengths makes a
 /// 5 s clip of a 3 s shot. A model that cannot do the job (no first frame, no sound) is refused
-/// here. `frame` is the size of the key images, which may not be drawn yet.
-pub fn bill(project: &Project, shots: &[&Shot], settings: &Settings, frame: (u32, u32)) -> Result<Bill> {
+/// here. `frame` is the size of the key images, which may not be drawn yet. The question and its
+/// answer are written in `work`.
+pub fn bill(work: &Path, shots: &[&Shot], settings: &Settings, frame: (u32, u32)) -> Result<Bill> {
     let (width, height) = clip_size(frame.0, frame.1, settings.max_area);
     let items: Vec<_> = shots
         .iter()
         .map(|s| serde_json::json!({ "id": s.id, "frames": shot_frames(s, settings), "width": width, "height": height, "audio": settings.sound }))
         .collect();
-    let out = project.path("work/bill.json");
+    let out = work.join("bill.json");
     let mut job = serde_json::json!({ "check": out, "items": items });
     let fields = match &settings.backend {
         Backend::Local => return Ok(Bill::default()),
@@ -242,7 +243,7 @@ pub fn bill(project: &Project, shots: &[&Shot], settings: &Settings, frame: (u32
     };
     job.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
     fs::remove_file(&out).ok();
-    worker::run("animate", &job, &project.path("work/bill_job.json"))?;
+    worker::run("animate", &job, &work.join("bill_job.json"))?;
     let text = fs::read_to_string(&out).with_context(|| format!("bill not written: {}", out.display()))?;
     serde_json::from_str(&text).with_context(|| format!("invalid bill: {}", out.display()))
 }

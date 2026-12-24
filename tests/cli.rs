@@ -467,6 +467,34 @@ fn anime_holds_the_limit_to_what_the_model_bills() {
 }
 
 #[test]
+fn a_dry_run_gives_the_bill_when_the_worker_is_installed() {
+    let env = anime_project();
+    env.fake_workers(r#"{"seconds":6,"usd":0.396}"#);
+    env.fake_tool("node", "echo v24.0.0");
+    let workers = env.dir.path().join("workers");
+    let run = || {
+        let path = format!("{}:{}", env.bin.display(), std::env::var("PATH").unwrap());
+        let out = Command::new(env!("CARGO_BIN_EXE_manga"))
+            .args(["anime", "p", "--dry-run", "--backend", "connect", "--provider", "fal", "--image-model", "i/m", "--video-model", "v/m"])
+            .envs([("MANGA_HOME", env.home.as_os_str()), ("MANGA_WORKERS", workers.as_os_str()), ("PATH", path.as_ref())])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        text(&out)
+    };
+    let before = snapshot(&env.home);
+    assert!(run().contains("bills more than that"), "nothing is installed to ask");
+    fs::create_dir_all(workers.join("connect/node_modules")).unwrap();
+    fs::create_dir_all(workers.join(".venv")).unwrap();
+    fs::write(workers.join("connect/package-lock.json"), "{}").unwrap();
+    // The digest of that lockfile: its packages are installed.
+    fs::write(workers.join("connect/node_modules/.manga-lock-sha256"), "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a").unwrap();
+    let out = run();
+    assert!(out.contains("6 s of video to be billed, about $0.40 at its listed price"), "{out}");
+    assert_eq!(snapshot(&env.home), before, "a dry run writes nothing");
+}
+
+#[test]
 fn anime_key_shots_only_pays_for_the_marked_shots() {
     let env = anime_project();
     let out = env.ok(&anime_args(&["--key-shots-only"]));

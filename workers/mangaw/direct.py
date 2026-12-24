@@ -7,6 +7,7 @@ rerun does not pay twice. A panel the model refuses is left out: its shot keeps 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -90,14 +91,25 @@ def load(path: Path) -> dict[str, dict]:
     return {k: v for k, v in json.loads(path.read_text()).items() if isinstance(v, dict)}
 
 
+def fingerprint(item: dict) -> str:
+    """What a direction was written for: the panel and the lines spoken over it."""
+    return hashlib.sha256(Path(item["image"]).read_bytes() + json.dumps(item["lines"]).encode()).hexdigest()
+
+
 def main() -> None:
     job = json.loads(Path(sys.argv[1]).read_text())
     out = Path(job["out"])
     directions = load(out)
+    # Kept beside `out`: a shot id stays the same when its panel or its lines change.
+    seen_path = out.with_suffix(".inputs.json")
+    seen = json.loads(seen_path.read_text()) if seen_path.exists() else {}
     with reported():
         chat = ChatReviewer(job["lang"], False, [], job["provider"], job["model"])
         items = job["items"]
         for n, item in enumerate(items, 1):
+            inputs = fingerprint(item)
+            if seen.get(item["id"], inputs) != inputs:
+                directions.pop(item["id"], None)
             if item["id"] not in directions:
                 direction = direct_one(chat, item, job["lang"], job["characters"])
                 if direction is None:
@@ -105,6 +117,8 @@ def main() -> None:
                 else:
                     directions[item["id"]] = direction
                     save(out, directions)
+                    seen[item["id"]] = inputs
+                    save(seen_path, seen)
             print(f"[{n}/{len(items)}] {item['id']} directed", file=sys.stderr)
         save(out, directions)
 

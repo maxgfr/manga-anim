@@ -82,6 +82,18 @@ class Direct(Case):
         self.assertEqual(server.count(*CHAT), 1)
         self.assertEqual(self.written(), {"a": direction("Kept."), "b": direction("Rain falls.")})
 
+    def test_a_shot_that_changed_is_directed_again(self) -> None:
+        server = self.mock({CHAT: [answer("He turns."), answer("Rain falls."), answer("She runs."), reply("I cannot help")]})
+        job = self.job("a", "b")
+        self.assertEqual(self.run_worker("direct", job, server).returncode, 0)
+        Image.new("RGB", (32, 32), "black").save(self.dir / "a.png")
+        self.assertEqual(self.run_worker("direct", job, server).returncode, 0)
+        self.assertEqual(self.written(), {"a": direction("She runs."), "b": direction("Rain falls.")})
+        job["items"][1]["lines"] = ["Goodbye"]
+        self.assertEqual(self.run_worker("direct", job, server).returncode, 0)
+        self.assertEqual(self.written(), {"a": direction("She runs.")}, "the direction of the old line is used")
+        self.assertEqual(server.count(*CHAT), 4)
+
     def test_unusable_reply_keeps_the_generic_prompt(self) -> None:
         server = self.mock({CHAT: [reply("I cannot help"), answer("Rain falls.")]})
         done = self.run_worker("direct", self.job("a", "b"), server)

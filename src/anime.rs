@@ -160,6 +160,12 @@ fn style_dir(project: &Project, style: AnimeStyle) -> PathBuf {
     project.path(format!("anime/{}", style.name()))
 }
 
+/// A style image as it will be once the files of `--style-from` are copied over the project's own.
+fn style_file(project: &Project, source: Option<&Project>, style: AnimeStyle, rel: &str) -> PathBuf {
+    let inherited = source.map(|s| style_dir(s, style).join(rel)).filter(|p| p.exists());
+    inherited.unwrap_or_else(|| style_dir(project, style).join(rel))
+}
+
 /// `--direct-provider` and `--direct-model`. Claude writes prompts through the skill, for free.
 pub fn parse_director(provider: Option<String>, model: Option<String>) -> Result<Option<Review>> {
     if provider.as_deref() == Some("anthropic") {
@@ -239,14 +245,14 @@ fn shot_faces<'a>(shot: &Shot, bank: &'a [(String, PathBuf)]) -> Vec<&'a (String
 }
 
 /// One remembered face per character, drawn once in the project's style.
-fn plan_faces(project: &Project, shots: &[&Shot], bible: &Bible) -> Vec<DrawItem> {
+fn plan_faces(project: &Project, source: Option<&Project>, shots: &[&Shot], bible: &Bible) -> Vec<DrawItem> {
     let bank = characters::bank(project);
     let dir = style_dir(project, bible.style()).join("faces");
     let mut seen: Vec<&str> = Vec::new();
     let mut todo = Vec::new();
     for (name, portrait) in shots.iter().flat_map(|s| shot_faces(s, &bank)) {
         let out = dir.join(format!("{name}.png"));
-        if !seen.contains(&name.as_str()) && !out.exists() {
+        if !seen.contains(&name.as_str()) && !style_file(project, source, bible.style(), &format!("faces/{name}.png")).exists() {
             todo.push(DrawItem {
                 id: format!("face_{name}"),
                 prompt: face_prompt(bible, name),
@@ -270,9 +276,9 @@ struct KeyPlan {
 
 /// Finds which key images are missing and, with `write`, saves each panel for the workers. A face
 /// or reference not drawn yet cannot be hashed: those shots simply count as still to draw.
-fn plan_keyframes(project: &Project, shots: &[&Shot], opts: &Options, bible: &Bible, reference: Option<&(String, PathBuf)>, write: bool) -> Result<KeyPlan> {
+/// `style_from`: that project, until its images are copied.
+fn plan_keyframes(project: &Project, style_from: Option<&Project>, shots: &[&Shot], opts: &Options, bible: &Bible, reference: Option<&(String, PathBuf)>, write: bool) -> Result<KeyPlan> {
     let bank = characters::bank(project);
-    let faces_dir = style_dir(project, bible.style()).join("faces");
     let work = project.path("work/anime");
     if write {
         fs::create_dir_all(&work)?;
@@ -296,7 +302,7 @@ fn plan_keyframes(project: &Project, shots: &[&Shot], opts: &Options, bible: &Bi
         let style_image = reference.filter(|(id, _)| *id != shot.id).map(|(_, path)| path);
         let prompt = keyframe_prompt(bible, opts.format, &names, style_image.is_some());
         let mut refs: Vec<PathBuf> = vec![source.clone()];
-        refs.extend(names.iter().map(|n| faces_dir.join(format!("{n}.png"))));
+        refs.extend(names.iter().map(|n| style_file(project, style_from, bible.style(), &format!("faces/{n}.png"))));
         refs.extend(style_image.cloned());
         let mut h = Sha256::new();
         h.update(panel.as_bytes());
@@ -489,12 +495,13 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
 
     let style = bible.style();
     let reference_path = style_dir(project, style).join("reference.png");
-    let inherited = source.as_ref().is_some_and(|s| style_dir(s, style).join("reference.png").exists());
-    let known_reference = (reference_path.exists() || inherited).then(|| (bible.reference_shots.get(style.name()).cloned().unwrap_or_default(), reference_path.clone()));
+    let known_reference = Some(style_file(project, source.as_ref(), style, "reference.png"))
+        .filter(|path| path.exists())
+        .map(|path| (bible.reference_shots.get(style.name()).cloned().unwrap_or_default(), path));
 
     let selected: Vec<&Shot> = tl.shots.iter().filter(|s| ids.contains(&s.id)).collect();
-    let faces = plan_faces(project, &selected, &bible);
-    let plan = plan_keyframes(project, &selected, opts, &bible, known_reference.as_ref(), !opts.dry_run)?;
+    let faces = plan_faces(project, source.as_ref(), &selected, &bible);
+    let plan = plan_keyframes(project, source.as_ref(), &selected, opts, &bible, known_reference.as_ref(), !opts.dry_run)?;
     let planned = marked(&tl, &ids, opts.key_shots_only);
     let clips = if opts.keyframes_only { Vec::new() } else { clips_to_generate(project, &planned, &ids, opts, &bible, &plan)? };
     // Not sum(): an empty float sum is -0.0, printed as "-0".
@@ -534,17 +541,17 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
     }
 
     let selected: Vec<&Shot> = tl.shots.iter().filter(|s| ids.contains(&s.id)).collect();
-    let faces = plan_faces(project, &selected, &bible);
+    let faces = plan_faces(project, None, &selected, &bible);
     if !faces.is_empty() {
         fs::create_dir_all(style_dir(project, style).join("faces"))?;
         story::draw_items(&project.root, &opts.image, faces)?;
     }
     let reference = match known_reference {
-        Some(reference) => reference,
+        Some((shot, _)) => (shot, reference_path.clone()),
         None => {
             // The first image sets the look: every other one is drawn to match it.
             let first = selected[0];
-            let plan = plan_keyframes(project, &[first], opts, &bible, None, true)?;
+            let plan = plan_keyframes(project, None, &[first], opts, &bible, None, true)?;
             if !plan.todo.is_empty() {
                 story::draw_items(&project.root, &opts.image, plan.todo)?;
             }
@@ -555,7 +562,7 @@ pub fn run(project: &Project, opts: &Options) -> Result<()> {
             (first.id.clone(), reference_path.clone())
         }
     };
-    let plan = plan_keyframes(project, &selected, opts, &bible, Some(&reference), true)?;
+    let plan = plan_keyframes(project, None, &selected, opts, &bible, Some(&reference), true)?;
     let keyframes = plan.paths;
     if !plan.todo.is_empty() {
         story::draw_items(&project.root, &opts.image, plan.todo)?;

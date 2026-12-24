@@ -430,6 +430,22 @@ fn a_project_named_as_its_own_style_keeps_its_images() {
 }
 
 #[test]
+fn another_style_counts_as_images_to_draw() {
+    let env = anime_project();
+    env.fake_workers("");
+    for (name, width) in [("a", 5), ("b", 6)] {
+        env.ok(&["project", "new", name, "--title", "t", "--from", "ch1", "--to", "ch1", "--lang", "en"]);
+        fs::create_dir_all(env.project(&format!("{name}/anime/color"))).unwrap();
+        image::RgbImage::new(width, 5).save(env.project(&format!("{name}/anime/color/reference.png"))).unwrap();
+    }
+    env.ok(&[&KEYFRAMES[..], &["--style-from", "a"]].concat());
+    let count = |from: &str| env.ok(&anime_args(&["--style-from", from]));
+    assert!(count("a").contains(" 0 key images to draw"), "{}", count("a"));
+    // Drawn to match another image, they are all to be paid again.
+    assert!(count("b").contains(" 2 key images to draw"), "{}", count("b"));
+}
+
+#[test]
 fn anime_holds_the_limit_to_what_the_model_bills() {
     let paid = |bill: &str, limit: &[&str]| {
         let env = anime_project();

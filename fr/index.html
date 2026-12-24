@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>manga-anim : transformer un manga en vidéo ou en anime</title>
+<meta name="description" content="Un outil en ligne de commande qui repère les cases et les bulles, lit le texte, donne une voix à chaque personnage et monte une vidéo ou un épisode animé.">
+<link rel="canonical" href="https://manga-anim.maxgfr.fr/fr/">
+<link rel="alternate" hreflang="en" href="https://manga-anim.maxgfr.fr/">
+<link rel="alternate" hreflang="fr" href="https://manga-anim.maxgfr.fr/fr/">
+<link rel="alternate" hreflang="x-default" href="https://manga-anim.maxgfr.fr/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="manga-anim">
+<meta property="og:title" content="manga-anim : transformer un manga en vidéo ou en anime">
+<meta property="og:description" content="Un outil en ligne de commande qui repère les cases et les bulles, lit le texte, donne une voix à chaque personnage et monte une vidéo ou un épisode animé.">
+<meta property="og:url" content="https://manga-anim.maxgfr.fr/fr/">
+<meta property="og:image" content="https://manga-anim.maxgfr.fr/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"manga-anim","url":"https://manga-anim.maxgfr.fr/","description":"Un outil en ligne de commande qui repère les cases et les bulles, lit le texte, donne une voix à chaque personnage et monte une vidéo ou un épisode animé.","image":"https://manga-anim.maxgfr.fr/og.png","applicationCategory":"MultimediaApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/manga-anim","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<link rel="icon" href="../icon.svg">
+<style>
+:root{color-scheme:light dark;--accent:#15173a;--bg:#fff;--fg:#17181c;--soft:#5a5d66;--line:#e3e4e8}
+@media (prefers-color-scheme:dark){:root{--accent:color-mix(in oklab,#15173a 45%,#fff);--bg:#121317;--fg:#eceded;--soft:#a5a8b1;--line:#2b2d34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 system-ui,sans-serif}
+main,header,footer{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{display:flex;align-items:center;gap:.75rem;padding-top:2rem}
+header img{width:2.5rem;height:2.5rem;border-radius:.5rem}header a.name{color:inherit;font-weight:600;text-decoration:none}header a.lang{margin-left:auto}
+h1{font-size:clamp(1.75rem,1.3rem + 2vw,2.5rem);line-height:1.15;letter-spacing:-.02em;margin:2.5rem 0 1rem;text-wrap:balance}
+h2{font-size:1.25rem;line-height:1.3;margin:2.5rem 0 .5rem}h3{font-size:1.0625rem;margin:1.25rem 0 .25rem}p{margin:.5rem 0;text-wrap:pretty}ul{padding-left:1.25rem}li{margin:.25rem 0}
+a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:.25rem}
+a.open{display:inline-block;margin:1.25rem 0;padding:.75rem 1.25rem;border-radius:.625rem;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}
+footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px solid var(--line);color:var(--soft)}
+code{font-size:.9em;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header><img src="../icon.svg" alt="" width="40" height="40"><a class="name" href="../">manga-anim</a><a class="lang" hreflang="en" lang="en" href="../">In English</a></header>
+<main>
+<h1>Transformer les pages d’un manga en vidéo avec des voix</h1>
+<p>manga-anim part de vos pages de manga et produit une vidéo que l’on écoute : la page défile de case en case, chaque personnage a sa voix, et le texte s’affiche. Il peut aussi redessiner et animer les cases pour en faire un épisode.</p>
+<p>C’est un programme pour le terminal, prévu pour un Mac avec une puce Apple. Ses commandes et sa documentation sont en anglais, et il accepte un manga traduit en français.</p>
+<p><a class="open" href="../">Voir les exemples (en anglais)</a></p>
+<h2>Des pages à la vidéo</h2>
+<p>Importez un CBZ, un EPUB, un PDF, un CBR ou un dossier d’images. Le programme trouve les cases et les bulles, lit le texte et devine qui parle. <code>manga read</code> ouvre ensuite une page web sur votre ordinateur, où vous corrigez les mots, l’ordre de lecture et les personnages.</p>
+<p>Cette relecture compte. Sur de vraies pages, deux bulles voisines sont parfois lues comme une seule. Les voix, le montage et la vidéo viennent après, et chaque étape peut être reprise sans tout recommencer.</p>
+<h2>Les formats de sortie</h2>
+<ul>
+<li>Une vidéo de lecture, en page défilante ou case par case, qui se fabrique sans rien payer.</li>
+<li>Un épisode animé en couleur ou en noir et blanc, avec des bruitages. Les lèvres suivent des repères de temps, sans synchronisation exacte, et il n’y a pas encore de musique.</li>
+<li>Un format vertical pour TikTok, Shorts et Reels, coupé en parties numérotées si besoin.</li>
+<li>Une histoire inédite avec les mêmes personnages, que vous écrivez et que le programme met en pages.</li>
+</ul>
+<h2>En local ou avec vos clés</h2>
+<p>Par défaut, l’analyse, les voix et le montage se font sur le Mac et vos pages n’en sortent pas. Si vous choisissez un service en ligne, comme OpenRouter, il reçoit ce que vous lui confiez : les pages, les cases, les dialogues ou les images des personnages. Il est payé à l’usage.</p>
+<p>L’épisode de démonstration, dix-huit secondes de vidéo générée, a coûté 2,97 $, essais compris. L’option <code>--dry-run</code> montre ce qui serait généré avant de dépenser.</p>
+<h2>Installation</h2>
+<p>Il faut compiler le programme avec Rust, et installer <code>ffmpeg</code>, <code>uv</code> et <code>poppler</code> avec Homebrew. Prévoyez environ 4 Go pour le modèle qui analyse les pages, 350 Mo pour les voix, et 34 Go à télécharger pour animer des cases en local.</p>
+<h2>Questions</h2>
+<h3>Les voix parlent-elles français ?</h3>
+<p>Oui. Les voix locales lisent le français, avec une seule voix d’origine, déclinée à des vitesses différentes selon les personnages. Les services en ligne en proposent davantage.</p>
+<h3>Où trouver les pages ?</h3>
+<p>Utilisez vos fichiers. Le programme sait aussi chercher sur MangaDex ; les titres sous licence n’y ont pas de chapitres. Il ne contient aucun outil pour les sites de scans pirates.</p>
+<h3>Puis-je publier la vidéo ?</h3>
+<p>Si vous avez les droits sur l’œuvre, ou si son auteur l’autorise. Une vidéo tirée d’un manga protégé est à garder pour vous.</p>
+<h3>Est-ce gratuit ?</h3>
+<p>Le programme l’est, sous licence MIT. Les modèles en ligne se paient à leur fournisseur.</p>
+</main>
+<footer>
+<p><a href="https://github.com/maxgfr/manga-anim">Code source sur GitHub</a>. Fait par <a href="https://maxgfr.fr/">Maxime Golfier</a>.</p>
+<p>Autres apps : <a href="https://troupe.maxgfr.fr/">Troupe</a>, <a href="https://takeone.maxgfr.fr/">takeone</a>.</p>
+</footer>
+</body>
+</html>
